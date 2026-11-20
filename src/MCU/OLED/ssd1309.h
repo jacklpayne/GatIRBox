@@ -13,6 +13,7 @@ class SSD1309 {
 
         // Display dimensions (For our OLED, 128x64)
         uint8_t height, width;
+        uint8_t framebuffer[1024]; // Assuming 128x64 display with 1-bit per pixel
 
     public:
 
@@ -42,6 +43,37 @@ class SSD1309 {
 
         // send a command byte to the display
         bool send_command(uint8_t cmd_byte);
+
+        // Experimenting with framebuffer drawing functions
+
+        // Draw to a pixel in the framebuffer (0,0 is top left)
+        void draw_pixel(int x, int y, bool on);
+
+        // Update the display with the contents of the framebuffer
+        bool update_display();
+
+        // Clear the framebuffer
+        void clear_buffer();
+
+        // Draw a character at a specific pixel position
+        void draw_char(char c, uint16_t x, uint16_t y);
+
+        // Draw a string at a specific pixel position
+        void draw_string(const char *str, uint16_t x, uint16_t y);
+
+        // Draw a line between two points
+        void draw_line(int x0, int y0, int x1, int y1);
+
+        // Draw an arch with a given center and radius
+        void draw_arch(uint16_t x_centre, uint16_t y_centre, uint16_t r);
+
+        // Draw a gauge with a given percentage
+        void draw_gauge(int percentage, int x_centre, int y_centre, int r);
+
+        // Getter for framebuffer
+        const uint8_t* get_framebuffer() const {
+            return framebuffer;
+        }
 };
 
 #endif
