@@ -58,6 +58,7 @@ Integrate SD-card reading and OLED controls; implement MCU-to-FPGA IR transfers;
 
 ### MCU / OLED
 * Potentiometer display value caps at 99% rather than 100%.
+* Potentiometer display values can rapidly flicker between two values if potentiometer is set to an intermediary point.
 
 ## Team
 
