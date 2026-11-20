@@ -1,0 +1,4 @@
+build/
+.Xil/
+sim/work/
+__pycache__/

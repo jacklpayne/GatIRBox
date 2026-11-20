@@ -13,7 +13,8 @@
 module ssm2603_init #(
     parameter integer CLK_HZ  = 12_288_000,
     parameter integer QDIV    = 64,         // I2C quarter-period in clk cycles
-    parameter integer MS_DIV  = 0           // override cycles/ms (sim); 0 = CLK_HZ/1000
+    parameter integer MS_DIV  = 0,          // override cycles/ms (sim); 0 = CLK_HZ/1000
+    parameter [5:0]   LINVOL  = 6'h17       // line-in PGA, 1.5 dB/step, 0x17 = 0 dB
 )(
     input  wire clk,
     input  wire rst,
@@ -25,9 +26,9 @@ module ssm2603_init #(
 );
 
     // ---------------- Register values ----------------
-    // R0  Left ADC vol:  LRINBOTH=1, LINMUTE=0, LINVOL=0x17 (0 dB)
+    // R0  Left ADC vol:  LRINBOTH=1, LINMUTE=0, LINVOL from the parameter
     //                    LINVOL steps 1.5 dB, 0x00 = -34.5 dB, 0x3F = +33 dB
-    localparam [8:0] R0_LIN_VOL  = 9'h117;
+    localparam [8:0] R0_LIN_VOL  = {3'b100, LINVOL};
     // R2  Left HP vol:   LRHPBOTH=1, LHPVOL=0x79 (0 dB); 0x7F = +6 dB
     localparam [8:0] R2_HP_VOL   = 9'h179;
     // R4  Analog path:   DACSEL=1, BYPASS=0, INSEL=0 (line), MUTEMIC=1
