@@ -32,3 +32,12 @@ pico_enable_stdio_usb(zybo_hello 1)
 pico_enable_stdio_uart(zybo_hello 0)
 
 pico_add_extra_outputs(zybo_hello)   # produces zybo_hello.uf2
+
+# SPI link test for zybo_codec/spi_test, same wires
+add_executable(spi_test spi_test.cpp)
+target_link_libraries(spi_test pico_stdlib hardware_spi)
+
+pico_enable_stdio_usb(spi_test 1)
+pico_enable_stdio_uart(spi_test 0)
+
+pico_add_extra_outputs(spi_test)     # produces spi_test.uf2
