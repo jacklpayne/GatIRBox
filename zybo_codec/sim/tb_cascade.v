@@ -9,8 +9,12 @@
 // that both finish well inside the 256-MCLK frame.
 
 `timescale 1ns / 1ps
+`include "ir_params.vh"
 
 module tb_cascade;
+
+    localparam integer WORD_W = `IR_WORD_W, COEF_W = `IR_COEF_W;
+    localparam integer SHIFT  = (WORD_W - 1) + `IR_COEF_FRAC - 23;
 
 `ifdef FULL
     localparam integer N1 = 18, A1 = 11, N2 = 4, A2 = 11, FRAMES = 150, QUIET = 0;
@@ -42,8 +46,8 @@ module tb_cascade;
     );
 
     // ---------------- model ----------------
-    reg [N1*18-1:0]   c1 [0:T1-1];
-    reg [N2*18-1:0]   c2 [0:T2-1];
+    reg [N1*COEF_W-1:0] c1 [0:T1-1];
+    reg [N2*COEF_W-1:0] c2 [0:T2-1];
     reg signed [23:0] xs [0:FRAMES];            // stage 1 input
     reg signed [23:0] us [0:FRAMES];            // stage 2 input: s1, one frame late
 
@@ -58,21 +62,22 @@ module tb_cascade;
 
     // Stage output for frame k: in + on * IR(in), with the engine's rounding.
     function signed [23:0] stage(input integer s, input integer k, input on);
-        reg signed [63:0] acc;
-        reg [N1*18-1:0]   w1;
-        reg [N2*18-1:0]   w2;
-        reg signed [17:0] c, x18;
+        reg signed [63:0]       acc;
+        reg [N1*COEF_W-1:0]     w1;
+        reg [N2*COEF_W-1:0]     w2;
+        reg signed [COEF_W-1:0] c;
+        reg signed [WORD_W-1:0] xw;
         integer t;
         begin
             acc = 0;
             for (t = 0; t < (s == 1 ? N1 * T1 : N2 * T2) && t <= k; t = t + 1) begin
                 w1  = c1[t % T1];
                 w2  = c2[t % T2];
-                c   = (s == 1) ? w1[(t / T1) * 18 +: 18] : w2[(t / T2) * 18 +: 18];
-                x18 = ((s == 1) ? xs[k - t] : us[k - t]) >>> 6;
-                acc = acc + x18 * c;
+                c   = (s == 1) ? w1[(t / T1) * COEF_W +: COEF_W] : w2[(t / T2) * COEF_W +: COEF_W];
+                xw  = ((s == 1) ? xs[k - t] : us[k - t]) >>> (24 - WORD_W);
+                acc = acc + xw * c;
             end
-            stage = clamp(((s == 1) ? xs[k] : us[k]) + (on ? clamp((acc + 512) >>> 10) : 24'sd0));
+            stage = clamp(((s == 1) ? xs[k] : us[k]) + (on ? clamp((acc + (64'sd1 <<< (SHIFT - 1))) >>> SHIFT) : 24'sd0));
         end
     endfunction
 

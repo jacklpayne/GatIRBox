@@ -3,10 +3,15 @@
 // are asynchronous: each direction is a toggle synchronizer, and the data
 // registers hold for a whole frame so they need no synchronizer.
 
+`include "ir_params.vh"
+
 module ir_bridge #(
-    parameter integer NLANES  = 18,
-    parameter integer TAPS_AW = 11,
-    parameter         COEF    = "stage1.mem"
+    parameter integer NLANES    = 18,
+    parameter integer TAPS_AW   = 11,
+    parameter         COEF      = "stage1.mem",
+    parameter integer WORD_W    = `IR_WORD_W,
+    parameter integer COEF_W    = `IR_COEF_W,
+    parameter integer COEF_FRAC = `IR_COEF_FRAC
 )(
     input  wire               mclk,
     input  wire               fclk,
@@ -43,7 +48,10 @@ module ir_bridge #(
     wire signed [23:0] y_f;
     wire               done_f;
 
-    ir_conv #(.NLANES(NLANES), .TAPS_AW(TAPS_AW), .COEF(COEF)) u_conv (
+    ir_conv #(
+        .NLANES(NLANES), .TAPS_AW(TAPS_AW), .COEF(COEF),
+        .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC)
+    ) u_conv (
         .clk   (fclk),
         .rst   (rst_s[2]),
         .start ((req_s[1] ^ req_d) & ~rst_s[2]),

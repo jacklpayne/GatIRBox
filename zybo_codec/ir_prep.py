@@ -11,7 +11,8 @@ then scaled to play at --level dB against the dry signal (80 Hz - 6 kHz), with
 its response peak capped at --max-gain dB.
 
 Output: one hex word per tap index, holding that tap of every lane (lane 0 in
-the low bits), Q2.16 in 18 bits. Needs numpy.
+the low bits), --bits wide with --frac fraction bits: Q1.15 by default, to
+match COEF_W / COEF_FRAC in rtl/ir_params.vh. Needs numpy.
 """
 import argparse
 import math
@@ -21,7 +22,6 @@ from pathlib import Path
 import numpy as np
 
 FS = 48000
-BITS, FRAC = 18, 16
 
 
 def chunks(d, endian):
@@ -130,7 +130,11 @@ def main():
     ap.add_argument("--taps", type=int, default=2048, help="taps per lane, a power of 2")
     ap.add_argument("--level", type=float, default=-6.0, help="dB vs dry (default -6)")
     ap.add_argument("--max-gain", type=float, default=6.0, help="peak cap, dB vs dry (default 6)")
+    ap.add_argument("--bits", type=int, default=16, help="coefficient width, COEF_W (default 16)")
+    ap.add_argument("--frac", type=int, default=15, help="fraction bits, COEF_FRAC (default 15)")
     a = ap.parse_args()
+    if not 0 <= a.frac < a.bits:
+        ap.error("--frac must be from 0 to --bits - 1")
 
     ntaps = a.lanes * a.taps
     if a.source.startswith("comb:"):
@@ -141,17 +145,19 @@ def main():
         h, lost = fit(resample(x, rate), ntaps, trim=True)
 
     rms, peak = response(h)
-    g = min(10 ** (a.level / 20) / rms, 10 ** (a.max_gain / 20) / peak, 1.98 / np.abs(h).max())
-    lim = 1 << (BITS - 1)
-    q = np.clip(np.round(h * g * (1 << FRAC)), -lim, lim - 1).astype(np.int64)
+    full = 2.0 ** (a.bits - 1 - a.frac)                     # largest coefficient, 1.0 at Q1.15
+    g = min(10 ** (a.level / 20) / rms, 10 ** (a.max_gain / 20) / peak, 0.99 * full / np.abs(h).max())
+    lim = 1 << (a.bits - 1)
+    q = np.clip(np.round(h * g * (1 << a.frac)), -lim, lim - 1).astype(np.int64)
 
-    mask = (1 << BITS) - 1
-    lines = [f"// {Path(a.source).name}: {a.lanes} lanes x {a.taps} taps, Q2.16, from ir_prep.py"]
+    mask = (1 << a.bits) - 1
+    fmt = f"Q{a.bits - a.frac}.{a.frac}"
+    lines = [f"// {Path(a.source).name}: {a.lanes} lanes x {a.taps} taps, {fmt}, from ir_prep.py"]
     for i in range(a.taps):
         word = 0
         for j in range(a.lanes):
-            word |= (int(q[j * a.taps + i]) & mask) << (BITS * j)
-        lines.append(f"{word:0{math.ceil(a.lanes * BITS / 4)}x}")
+            word |= (int(q[j * a.taps + i]) & mask) << (a.bits * j)
+        lines.append(f"{word:0{math.ceil(a.lanes * a.bits / 4)}x}")
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text("\n".join(lines) + "\n", newline="\n")
 

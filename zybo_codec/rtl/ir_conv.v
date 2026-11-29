@@ -7,14 +7,21 @@
 // multiply-accumulate (TAPS clks), sum lanes (NLANES clks). `done` follows
 // `start` by TAPS + NLANES + 9 clocks.
 //
-// x is 24-bit, of which the top 18 bits are kept. COEF word i holds tap i of
-// every lane, lane 0 in the low bits, Q2.16 (from ir_prep.py). y is 24-bit,
+// x is 24-bit, of which the top WORD_W bits are kept. COEF word i holds tap i
+// of every lane, lane 0 in the low bits, COEF_W-bit two's complement with
+// COEF_FRAC fraction bits (Q1.15 by default, from ir_prep.py). y is 24-bit,
 // rounded and saturated.
 
+`include "ir_params.vh"
+
 module ir_conv #(
-    parameter integer NLANES  = 18,
-    parameter integer TAPS_AW = 11,
-    parameter         COEF    = "stage1.mem"
+    parameter integer NLANES     = 18,
+    parameter integer TAPS_AW    = 11,
+    parameter         COEF       = "stage1.mem",
+    parameter integer WORD_W     = `IR_WORD_W,
+    parameter integer COEF_W     = `IR_COEF_W,
+    parameter integer COEF_FRAC  = `IR_COEF_FRAC,
+    parameter integer FRAME_CLKS = `IR_FRAME_CLKS
 )(
     input  wire               clk,
     input  wire               rst,
@@ -25,18 +32,29 @@ module ir_conv #(
 );
 
     localparam integer TAPS  = 1 << TAPS_AW;
-    localparam integer W     = 18;               // history and coefficient width
-    localparam integer SHIFT = 10;               // Q0.17 * Q2.16 -> Q0.23
+    localparam integer SHIFT = (WORD_W - 1) + COEF_FRAC - 23;  // Q0.(WORD_W-1) * Qx.COEF_FRAC -> Q0.23
 
-    (* rom_style = "block" *) reg [NLANES*W-1:0] rom [0:TAPS-1];
+    // ---------------- parameter checks ----------------
+    generate
+        if (COEF_W > 18 || WORD_W > 24)
+            begin : bad_width $error("ir_conv: COEF_W = %0d, WORD_W = %0d must fit a DSP48 (18 / 24)", COEF_W, WORD_W); end
+        if (COEF_W > WORD_W)
+            begin : bad_coef $error("ir_conv: COEF_W = %0d is wider than WORD_W = %0d", COEF_W, WORD_W); end
+        if (SHIFT < 1)
+            begin : bad_shift $error("ir_conv: WORD_W - 1 + COEF_FRAC = %0d must be over 23", WORD_W - 1 + COEF_FRAC); end
+        if (TAPS + NLANES + 9 >= FRAME_CLKS)
+            begin : bad_size $error("ir_conv: %0d lanes x %0d taps does not finish in %0d clocks", NLANES, TAPS, FRAME_CLKS); end
+    endgenerate
+
+    (* rom_style = "block" *) reg [NLANES*COEF_W-1:0] rom [0:TAPS-1];
     initial $readmemh(COEF, rom);
 
     // ---------------- sequencer ----------------
     localparam [1:0] IDLE = 2'd0, EVICT = 2'd1, WRITE = 2'd2, MAC = 2'd3;
 
-    reg [1:0]          st;
-    reg [TAPS_AW-1:0]  wptr, i;
-    reg signed [W-1:0] x_q;
+    reg [1:0]               st;
+    reg [TAPS_AW-1:0]       wptr, i;
+    reg signed [WORD_W-1:0] x_q;
 
     always @(posedge clk)
         if (rst) begin
@@ -46,7 +64,7 @@ module ir_conv #(
         end else if (start) begin
             st   <= EVICT;
             wptr <= wptr + 1'b1;
-            x_q  <= x[23 -: W];
+            x_q  <= x[23 -: WORD_W];
         end else case (st)
             EVICT: st <= WRITE;
             WRITE: begin st <= MAC; i <= 0; end
@@ -57,7 +75,7 @@ module ir_conv #(
     wire               rd    = (st == MAC);
     wire [TAPS_AW-1:0] haddr = rd ? wptr - i : wptr;
 
-    reg [NLANES*W-1:0] c_q;
+    reg [NLANES*COEF_W-1:0] c_q;
     always @(posedge clk) if (rd) c_q <= rom[i];
 
     // valid / first / last tap through read, DSP input, product
@@ -71,34 +89,35 @@ module ir_conv #(
     end
 
     // ---------------- lanes ----------------
-    wire [(NLANES+1)*W-1:0] chain;               // lane j writes chain[j], evicts chain[j+1]
-    wire [NLANES*48-1:0]    acc_all;
-    assign chain[W-1:0] = x_q;
+    wire [(NLANES+1)*WORD_W-1:0] chain;          // lane j writes chain[j], evicts chain[j+1]
+    wire [NLANES*48-1:0]         acc_all;
+    assign chain[WORD_W-1:0] = x_q;
 
     genvar j;
     generate
         for (j = 0; j < NLANES; j = j + 1) begin : lane
-            reg signed [W-1:0]   hist [0:TAPS-1];
-            reg signed [W-1:0]   h_q = 0, a_r, b_r;
-            reg signed [2*W-1:0] m;
-            reg signed [47:0]    acc = 0;
+            reg signed [WORD_W-1:0]        hist [0:TAPS-1];
+            reg signed [WORD_W-1:0]        h_q = 0, a_r;
+            reg signed [COEF_W-1:0]        b_r;
+            reg signed [WORD_W+COEF_W-1:0] m;
+            reg signed [47:0]              acc = 0;
 
             integer z;
             initial for (z = 0; z < TAPS; z = z + 1) hist[z] = 0;
 
             always @(posedge clk) begin
-                if (st == WRITE)       hist[wptr] <= chain[j*W +: W];
+                if (st == WRITE)       hist[wptr] <= chain[j*WORD_W +: WORD_W];
                 if (st == EVICT || rd) h_q <= hist[haddr];
             end
 
             always @(posedge clk) begin
                 a_r <= h_q;
-                b_r <= c_q[j*W +: W];
+                b_r <= c_q[j*COEF_W +: COEF_W];
                 m   <= a_r * b_r;
                 if (v[2]) acc <= first[2] ? m : acc + m;
             end
 
-            assign chain[(j+1)*W +: W] = h_q;
+            assign chain[(j+1)*WORD_W +: WORD_W] = h_q;
             assign acc_all[j*48 +: 48] = acc;
         end
     endgenerate
