@@ -23,11 +23,18 @@ set_property -dict {PACKAGE_PIN P18 IOSTANDARD LVCMOS33} [get_ports ac_muten]
 set_property -dict {PACKAGE_PIN N18 IOSTANDARD LVCMOS33 PULLUP true} [get_ports ac_scl]
 set_property -dict {PACKAGE_PIN N17 IOSTANDARD LVCMOS33 PULLUP true} [get_ports ac_sda]
 
-## Codec, switch and LED I/O is slow and timed by MCLK logic
-set_false_path -to   [get_ports {ac_bclk ac_pblrc ac_reclrc ac_pbdat ac_muten ac_scl ac_sda led[*]}]
-set_false_path -from [get_ports {ac_sda ac_recdat sw[*]}]
+## SPI from the MCU on Pmod JE (JE5 = GND). JE3 (J15) is wired but unused.
+## CS is pulled up so a disconnected MCU looks idle.
+set_property -dict {PACKAGE_PIN V12 IOSTANDARD LVCMOS33 PULLUP true} [get_ports spi_cs_n] ;# JE1
+set_property -dict {PACKAGE_PIN W16 IOSTANDARD LVCMOS33} [get_ports spi_mosi]             ;# JE2
+set_property -dict {PACKAGE_PIN H15 IOSTANDARD LVCMOS33} [get_ports spi_sck]              ;# JE4
 
-## MCLK and FCLK only meet in ir_bridge's synchronizers
+## Codec, switch and LED I/O is slow and timed by MCLK logic; SPI is
+## oversampled through synchronizers in spi_rx
+set_false_path -to   [get_ports {ac_bclk ac_pblrc ac_reclrc ac_pbdat ac_muten ac_scl ac_sda led[*]}]
+set_false_path -from [get_ports {ac_sda ac_recdat sw[*] spi_cs_n spi_mosi spi_sck}]
+
+## MCLK and FCLK only meet in ir_bridge's and ir_ctrl's synchronizers
 set_clock_groups -asynchronous \
     -group [get_clocks -of_objects [get_pins u_mmcm/CLKOUT0]] \
     -group [get_clocks -of_objects [get_pins u_mmcm/CLKOUT1]]

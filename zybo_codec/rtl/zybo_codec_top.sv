@@ -1,19 +1,20 @@
 // zybo_codec_top.sv
 // Zybo Z7-10 cascaded-IR guitar demo (PL only).
 //
-//   LINE IN -> SSM2603 ADC -> i2s_rx -> ir_cascade -> i2s_tx -> DAC -> HPH OUT
+//   LINE IN -> SSM2603 ADC -> i2s_rx -> ir_engine -> i2s_tx -> DAC -> HPH OUT
 //
 // The FPGA is the I2S master at 48 kHz. Audio runs on MCLK (12.288 MHz), the
 // IR engines on FCLK (127 MHz). Mono: the left input (guitar tip) goes to both
-// outputs.
+// outputs. The MCU loads the three IRs and sets their mixes over SPI on Pmod
+// JE; every stage is dry until it does.
 //
 //   SW0  audio on               LD0  codec configured
-//   SW1  stage 0 wet            LD1  codec I2C NACK
-//   SW2  stage 1 wet            LD2  input above -40 dBFS
-//   SW3  stage 2 wet            LD3  input above -1 dBFS
+//   SW1  stage 0 on             LD1  codec I2C NACK
+//   SW2  stage 1 on             LD2  input above -40 dBFS
+//   SW3  stage 2 on             LD3  input above -1 dBFS
 //
-// A stage switched down is forced dry. Until the MCU loads IRs, every stage
-// has all-zero coefficients, so a stage switched up (wet) is silent.
+// A stage switched down is bypassed (forced dry); switched up, it follows the
+// MCU's mix.
 
 module zybo_codec_top (
     input  logic       sysclk,                  // 125 MHz
@@ -28,7 +29,11 @@ module zybo_codec_top (
     input  logic       ac_recdat,
     output logic       ac_muten,
     inout  wire        ac_scl,
-    inout  wire        ac_sda
+    inout  wire        ac_sda,
+
+    input  logic       spi_sck,                 // from the MCU
+    input  logic       spi_mosi,
+    input  logic       spi_cs_n
 );
 
     localparam bit [5:0] LINE_GAIN = 6'h1F;      // line-in PGA, 1.5 dB steps, 0x17 = 0 dB
@@ -92,14 +97,11 @@ module zybo_codec_top (
         .rx_left(guitar), .rx_right(), .valid(rx_valid)
     );
 
-    // Stages are fully wet, or forced dry when their switch is down. Nothing
-    // drives the coefficient write ports yet, so synthesis removes the
-    // all-zero coefficient RAMs and the build's utilization is not the real one.
-    ir_cascade u_ir (
-        .mclk(mclk), .fclk(fclk), .rst(rst), .frame(frame), .x(guitar),
-        .mix_target('1), .force_dry(~sw_d[3:1]),
-        .s(), .out(processed), .done(),
-        .cwe('0), .clane('0), .caddr('0), .cdata('0)
+    ir_engine u_ir (
+        .mclk(mclk), .fclk(fclk), .rst(rst),
+        .spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs_n(spi_cs_n),
+        .frame(frame), .x(guitar), .bypass(~sw_d[3:1]),
+        .s(), .out(processed), .done()
     );
 
     wire [23:0] out = sw_d[0] ? processed : 24'd0;
