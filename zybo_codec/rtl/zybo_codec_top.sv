@@ -8,9 +8,12 @@
 // outputs.
 //
 //   SW0  audio on               LD0  codec configured
-//   SW1  stage 1 (plate)        LD1  codec I2C NACK
-//   SW2  stage 2 (comb)         LD2  input above -40 dBFS
-//   SW3  125 Hz test tone       LD3  input above -1 dBFS
+//   SW1  stage 0 wet            LD1  codec I2C NACK
+//   SW2  stage 1 wet            LD2  input above -40 dBFS
+//   SW3  stage 2 wet            LD3  input above -1 dBFS
+//
+// A stage switched down is forced dry. Until the MCU loads IRs, every stage
+// has all-zero coefficients, so a stage switched up (wet) is silent.
 
 module zybo_codec_top (
     input  logic       sysclk,                  // 125 MHz
@@ -89,25 +92,17 @@ module zybo_codec_top (
         .rx_left(guitar), .rx_right(), .valid(rx_valid)
     );
 
+    // Stages are fully wet, or forced dry when their switch is down. Nothing
+    // drives the coefficient write ports yet, so synthesis removes the
+    // all-zero coefficient RAMs and the build's utilization is not the real one.
     ir_cascade u_ir (
         .mclk(mclk), .fclk(fclk), .rst(rst), .frame(frame), .x(guitar),
-        .on1(sw_d[1]), .on2(sw_d[2]), .s1(), .out(processed), .done1(), .done2()
+        .mix_target('1), .force_dry(~sw_d[3:1]),
+        .s(), .out(processed), .done(),
+        .cwe('0), .clane('0), .caddr('0), .cdata('0)
     );
 
-    // 125 Hz square at -12 dBFS: sign flips every 192 frames
-    logic [7:0] div;
-    logic       ph;
-    always_ff @(posedge mclk)
-        if (rst) begin
-            div <= '0;
-            ph  <= 1'b0;
-        end else if (frame) begin
-            div <= (div == 8'd191) ? 8'd0 : div + 8'd1;
-            if (div == 8'd191) ph <= ~ph;
-        end
-
-    wire [23:0] tone = ph ? 24'h200000 : 24'hE00000;
-    wire [23:0] out  = !sw_d[0] ? 24'd0 : sw_d[3] ? tone : processed;
+    wire [23:0] out = sw_d[0] ? processed : 24'd0;
 
     i2s_tx u_tx (
         .clk(mclk), .rst(rst), .tx_left(out), .tx_right(out),

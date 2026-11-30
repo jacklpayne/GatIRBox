@@ -7,15 +7,17 @@
 // multiply-accumulate (TAPS clks), sum lanes (NLANES clks). `done` follows
 // `start` by TAPS + NLANES + 9 clocks.
 //
-// x is 24-bit, of which the top WORD_W bits are kept. COEF word i holds tap i
-// of every lane, lane 0 in the low bits, COEF_W-bit two's complement with
-// COEF_FRAC fraction bits (Q1.15 by default, from ir_prep.py). y is 24-bit,
-// rounded and saturated.
+// x is 24-bit, of which the top WORD_W bits are kept. y is 24-bit, rounded and
+// saturated. Coefficients are COEF_W-bit two's complement with COEF_FRAC
+// fraction bits (Q1.15 by default).
+//
+// Each lane has its own coefficient RAM, zero at power-up. Tap k of the IR is
+// lane k >> TAPS_AW, address k[TAPS_AW-1:0]; it is written through the cwe
+// port, which works at any time, including while the engine runs.
 
 module ir_conv #(
     parameter int NLANES     = 18,
     parameter int TAPS_AW    = 11,
-    parameter     COEF       = "stage1.mem",
     parameter int WORD_W     = ir_pkg::WORD_W,
     parameter int COEF_W     = ir_pkg::COEF_W,
     parameter int COEF_FRAC  = ir_pkg::COEF_FRAC,
@@ -26,7 +28,12 @@ module ir_conv #(
     input  logic               start,
     input  logic signed [23:0] x,
     output logic signed [23:0] y,
-    output logic               done
+    output logic               done,
+
+    input  logic                              cwe,     // coefficient write
+    input  logic [ir_pkg::lane_w(NLANES)-1:0] clane,
+    input  logic [TAPS_AW-1:0]                caddr,
+    input  logic [COEF_W-1:0]                 cdata
 );
 
     localparam int TAPS  = 1 << TAPS_AW;
@@ -41,9 +48,6 @@ module ir_conv #(
         $error("ir_conv: WORD_W - 1 + COEF_FRAC = %0d must be over 23", WORD_W - 1 + COEF_FRAC);
     if (TAPS + NLANES + 9 >= FRAME_CLKS)
         $error("ir_conv: %0d lanes x %0d taps does not finish in %0d clocks", NLANES, TAPS, FRAME_CLKS);
-
-    (* rom_style = "block" *) logic [NLANES*COEF_W-1:0] rom [TAPS];
-    initial $readmemh(COEF, rom);
 
     // ---------------- sequencer ----------------
     typedef enum logic [1:0] {IDLE, EVICT, WRITE, MAC} state_t;
@@ -71,9 +75,6 @@ module ir_conv #(
     wire               rd    = (st == MAC);
     wire [TAPS_AW-1:0] haddr = rd ? wptr - i : wptr;
 
-    logic [NLANES*COEF_W-1:0] c_q;
-    always_ff @(posedge clk) if (rd) c_q <= rom[i];
-
     // valid / first / last tap through read, DSP input, product
     logic [2:0] v, first, last;
     logic       fin;
@@ -90,9 +91,11 @@ module ir_conv #(
     assign chain[WORD_W-1:0] = x_q;
 
     for (genvar j = 0; j < NLANES; j++) begin : lane
+        (* ram_style = "block" *)
+        logic signed [COEF_W-1:0]        coef [TAPS] = '{default: '0};
         logic signed [WORD_W-1:0]        hist [TAPS] = '{default: '0};
         logic signed [WORD_W-1:0]        h_q = '0, a_r;
-        logic signed [COEF_W-1:0]        b_r;
+        logic signed [COEF_W-1:0]        c_q, b_r;
         logic signed [WORD_W+COEF_W-1:0] m;
         logic signed [47:0]              acc = '0;
 
@@ -102,8 +105,13 @@ module ir_conv #(
         end
 
         always_ff @(posedge clk) begin
+            if (cwe && clane == j) coef[caddr] <= cdata;
+            if (rd)                c_q <= coef[i];
+        end
+
+        always_ff @(posedge clk) begin
             a_r <= h_q;
-            b_r <= c_q[j*COEF_W +: COEF_W];
+            b_r <= c_q;
             m   <= a_r * b_r;
             if (v[2]) acc <= first[2] ? m : acc + m;
         end

@@ -1,12 +1,12 @@
 // ir_bridge.sv
 // Runs ir_conv on FCLK and moves one sample each way per frame. MCLK and FCLK
 // are asynchronous: each direction is a toggle synchronizer, and the data
-// registers hold for a whole frame so they need no synchronizer.
+// registers hold for a whole frame so they need no synchronizer. The
+// coefficient write port is passed straight through on FCLK.
 
 module ir_bridge #(
     parameter int NLANES    = 18,
     parameter int TAPS_AW   = 11,
-    parameter     COEF      = "stage1.mem",
     parameter int WORD_W    = ir_pkg::WORD_W,
     parameter int COEF_W    = ir_pkg::COEF_W,
     parameter int COEF_FRAC = ir_pkg::COEF_FRAC
@@ -18,7 +18,12 @@ module ir_bridge #(
     input  logic signed [23:0] x,
     output logic signed [23:0] y,               // MCLK, valid with done
     output logic signed [23:0] xd,              // the x that y was computed from
-    output logic               done
+    output logic               done,
+
+    input  logic                              cwe,     // FCLK coefficient write
+    input  logic [ir_pkg::lane_w(NLANES)-1:0] clane,
+    input  logic [TAPS_AW-1:0]                caddr,
+    input  logic [COEF_W-1:0]                 cdata
 );
 
     // ---------------- MCLK -> FCLK ----------------
@@ -47,7 +52,7 @@ module ir_bridge #(
     logic               done_f;
 
     ir_conv #(
-        .NLANES(NLANES), .TAPS_AW(TAPS_AW), .COEF(COEF),
+        .NLANES(NLANES), .TAPS_AW(TAPS_AW),
         .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC)
     ) u_conv (
         .clk   (fclk),
@@ -55,7 +60,11 @@ module ir_bridge #(
         .start ((req_s[1] ^ req_d) & ~rst_s[2]),
         .x     (x_hold),
         .y     (y_f),
-        .done  (done_f)
+        .done  (done_f),
+        .cwe   (cwe),
+        .clane (clane),
+        .caddr (caddr),
+        .cdata (cdata)
     );
 
     // ---------------- FCLK -> MCLK ----------------

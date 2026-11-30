@@ -25,4 +25,9 @@ package ir_pkg;
 
     localparam int FRAME_CLKS = 2646;
 
+    // Width of a lane index (clane) for a stage of nlanes lanes
+    function automatic int lane_w(input int nlanes);
+        return (nlanes > 1) ? $clog2(nlanes) : 1;
+    endfunction
+
 endpackage

@@ -2,13 +2,14 @@
 """Make the coefficient file for one ir_conv stage.
 
     python ir_prep.py "UEMT250 0.8s.aif" -o ir/stage1.mem
-    python ir_prep.py comb:500:0.9 -o ir/stage2.mem --lanes 4 --level 0 --max-gain 12
+    python ir_prep.py comb:500:0.9 -o ir/stage2.mem --lanes 4 --max-gain 12
 
 The source is a WAV or AIFF file (left channel, any rate), or comb:HZ:FEEDBACK
 for a feedback comb's impulse response. Files are resampled to 48 kHz and
 trimmed of leading silence. The IR is cut to lanes x taps with a short fade,
 then scaled to play at --level dB against the dry signal (80 Hz - 6 kHz), with
-its response peak capped at --max-gain dB.
+its response peak capped at --max-gain dB. ir_mix crossfades dry to wet, so the
+default 0 dB keeps the loudness steady as the mix changes.
 
 Output: one hex word per tap index, holding that tap of every lane (lane 0 in
 the low bits), --bits wide with --frac fraction bits: Q1.15 by default, to
@@ -128,7 +129,7 @@ def main():
     ap.add_argument("-o", "--out", type=Path, required=True)
     ap.add_argument("--lanes", type=int, default=18)
     ap.add_argument("--taps", type=int, default=2048, help="taps per lane, a power of 2")
-    ap.add_argument("--level", type=float, default=-6.0, help="dB vs dry (default -6)")
+    ap.add_argument("--level", type=float, default=0.0, help="dB vs dry (default 0)")
     ap.add_argument("--max-gain", type=float, default=6.0, help="peak cap, dB vs dry (default 6)")
     ap.add_argument("--bits", type=int, default=16, help="coefficient width, COEF_W (default 16)")
     ap.add_argument("--frac", type=int, default=15, help="fraction bits, COEF_FRAC (default 15)")
