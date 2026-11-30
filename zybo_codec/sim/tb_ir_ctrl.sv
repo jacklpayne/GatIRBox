@@ -48,7 +48,7 @@ module tb_ir_ctrl;
         .fclk(fclk), .mclk(mclk), .rst(rst),
         .rx_byte(rx_byte), .rx_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
         .cwe(cwe), .clane(clane), .caddr(caddr), .cdata(cdata),
-        .mix_target(mix_target), .force_dry(force_dry)
+        .mix_target(mix_target), .force_dry(force_dry), .ir_hdr()
     );
 
     // ---------------- RAM copy from the write ports ----------------
@@ -152,7 +152,7 @@ module tb_ir_ctrl;
         repeat (20) @(posedge mclk);
         rst = 0;
         repeat (20) @(posedge mclk);
-        if (mix_target !== '0 || force_dry !== '0) fail("after reset", mix_target, 0);
+        if (mix_target !== '1 || force_dry !== '0) fail("after reset", mix_target, '1);
 
         // full, short, over-long and empty loads
         mark; ir(0, N[0]);         check("full IR0", N[0], 0, 0);

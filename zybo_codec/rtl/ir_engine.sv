@@ -33,7 +33,10 @@ module ir_engine #(
     input  logic [2:0]         bypass,          // MCLK, force stage n dry
     output logic signed [23:0] s [3],
     output logic signed [23:0] out,
-    output logic [2:0]         done
+    output logic [2:0]         done,
+
+    output logic               spi_active = 1'b0,  // FCLK: CS low (debug)
+    output wire  [2:0]         ir_hdr           // FCLK pulse: IRn header (debug)
 );
 
     // ---------------- SPI -> coefficient writes, mix targets ----------------
@@ -59,8 +62,12 @@ module ir_engine #(
         .fclk(fclk), .mclk(mclk), .rst(rst),
         .rx_byte(rx_byte), .rx_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
         .cwe(cwe), .clane(clane), .caddr(caddr), .cdata(cdata),
-        .mix_target(mix_target), .force_dry(loading)
+        .mix_target(mix_target), .force_dry(loading), .ir_hdr(ir_hdr)
     );
+
+    always_ff @(posedge fclk)
+        if (cs_fall)      spi_active <= 1'b1;
+        else if (cs_rise) spi_active <= 1'b0;
 
     // ---------------- cascade ----------------
     ir_cascade #(

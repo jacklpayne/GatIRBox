@@ -3,8 +3,8 @@
 // sets their mixes while audio frames run, and every stage's output is checked
 // bit-exactly against a direct convolution and blend once it has settled.
 //
-//   - all stages dry before anything is loaded, and passing the input when
-//     set wet while still unloaded (power-up impulse)
+//   - all stages fully wet from reset, passing the input while unloaded
+//     (power-up impulse), then dry with MIX = 0
 //   - full, short and over-long IR loads, then three different mixes
 //   - bypass on one stage
 //   - reloading an IR the MCU's way (MIX to 0, load, MIX back)
@@ -46,13 +46,14 @@ module tb_system;
     ) dut (
         .mclk(mclk), .fclk(fclk), .rst(rst),
         .spi_sck(sck), .spi_mosi(mosi), .spi_cs_n(cs_n),
-        .frame(frame), .x(x), .bypass(bypass), .s(s), .out(out), .done(done)
+        .frame(frame), .x(x), .bypass(bypass), .s(s), .out(out), .done(done),
+        .spi_active(), .ir_hdr()
     );
 
     // ---------------- model ----------------
     logic signed [COEF_W-1:0] h [3][NMAX];      // what each stage should hold
     logic signed [23:0]       in [3][0:FRAMES]; // each stage's input per frame
-    int                       g [3] = '{0, 0, 0};  // settled gains
+    int                       g [3] = '{'hFFFF, 'hFFFF, 'hFFFF};  // settled gains, wet from reset
 
     localparam int UNITY = 'h7FFF;              // power-up impulse, tap 0
     initial foreach (h[st, t]) h[st][t] = (t == 0) ? UNITY : 0;
@@ -115,6 +116,16 @@ module tb_system;
     always @(posedge mclk)
         if (tracking && dut.u_cascade.stage[0].u_mix.g < gmin) gmin = dut.u_cascade.stage[0].u_mix.g;
 
+    // debug outputs: frames seen (CS low) and IRn headers
+    int   cs_frames = 0;
+    int   hdrs [3]  = '{0, 0, 0};
+    logic act_d     = 0;
+    always @(posedge fclk) begin
+        act_d <= dut.spi_active;
+        if (dut.spi_active && !act_d) cs_frames++;
+        for (int st = 0; st < 3; st++) if (dut.ir_hdr[st]) hdrs[st]++;
+    end
+
     task automatic frames(input int m);
         automatic int t = n + m;
         wait (n >= t);
@@ -167,13 +178,13 @@ module tb_system;
         repeat (20) @(posedge mclk);
         rst = 0;
 
-        // dry until anything is loaded
+        // wet from reset; unloaded stages pass the input (impulse, 1 - 2^-15)
         frames(SETTLE); check_en = 1;
         frames(40);
 
-        // unloaded stages set wet still pass the input (impulse, 1 - 2^-15)
+        // MIX = 0: dry
         quiet;
-        for (int st = 0; st < 3; st++) begin mix(st, 16'hFFFF); g[st] = 'hFFFF; end
+        for (int st = 0; st < 3; st++) begin mix(st, 16'h0000); g[st] = 0; end
         resume;
         frames(40);
 
@@ -218,6 +229,8 @@ module tb_system;
         frames(100);
 
         if (wet[0] < 300 || wet[1] < 300 || wet[2] < 300) fail("test too weak", wet[0], wet[2]);
+        if (cs_frames != 14) fail("spi_active frames", cs_frames, 14);  // 5 IR + 9 MIX frames
+        if (hdrs[0] != 2 || hdrs[1] != 1 || hdrs[2] != 2) fail("IR headers (0 / 2)", hdrs[0], hdrs[2]);
         if (errors == 0)
             $display("PASS: %0d frames checked bit-exact (%0d / %0d / %0d wet)", checks, wet[0], wet[1], wet[2]);
         else

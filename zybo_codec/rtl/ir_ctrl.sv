@@ -16,7 +16,9 @@
 // stage n is complete.
 //
 // MIXn: the first payload word is stage n's mix target, unsigned Q0.WORD_W.
-// Further words are ignored. Targets are 0 (dry) after reset.
+// Further words are ignored. Targets are all ones (fully wet) after reset, so
+// a loaded IR is heard without a MIX frame; an unloaded stage holds an
+// impulse and passes its input.
 //
 // MCLK crossing: each mix target goes through a hold register and toggle
 // handshake (frames are microseconds apart, so the hold is stable long before
@@ -50,7 +52,9 @@ module ir_ctrl #(
     output wire  [2:0][COEF_W-1:0]  cdata,
 
     output logic [2:0][WORD_W-1:0]  mix_target,     // MCLK
-    output logic [2:0]              force_dry
+    output logic [2:0]              force_dry,
+
+    output wire  [2:0]              ir_hdr          // FCLK pulse: valid IRn header byte
 );
 
     if (WORD_W < 8 || WORD_W % 8 != 0)
@@ -112,7 +116,7 @@ module ir_ctrl #(
         logic                filling  = 1'b0;   // zero-filling k..N-1
         logic                dry      = 1'b0;
         logic                mix_wait = 1'b0;   // MIXn frame open, no value yet
-        logic [WORD_W-1:0]   mix      = '0;
+        logic [WORD_W-1:0]   mix      = '1;
         logic                tog      = 1'b0;
         logic                we       = 1'b0;
         logic [LANE_W-1:0]   lane;
@@ -186,9 +190,13 @@ module ir_ctrl #(
         dry_s1 <= dry_s0;
         for (int n = 0; n < 3; n++)
             if (mix_s1[n] ^ mix_d[n]) mix_target[n] <= mix_f[n];
-        if (rst) mix_target <= '0;
+        if (rst) mix_target <= '1;
     end
 
     assign force_dry = dry_s1;
+
+    for (genvar n = 0; n < 3; n++) begin : hdr_out
+        assign ir_hdr[n] = hdr_ok && tsel == n;
+    end
 
 endmodule

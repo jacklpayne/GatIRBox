@@ -6,12 +6,14 @@
 // The FPGA is the I2S master at 48 kHz. Audio runs on MCLK (12.288 MHz), the
 // IR engines on FCLK (127 MHz). Mono: the left input (guitar tip) goes to both
 // outputs. The MCU loads the three IRs and sets their mixes over SPI on Pmod
-// JE; every stage is dry until it does.
+// JE. From reset every stage is fully wet with a unit-impulse IR, so audio
+// passes through until an IR is loaded, and a loaded IR is heard at once.
 //
 //   SW0  audio on               LD0  codec configured
-//   SW1  stage 0 on             LD1  codec I2C NACK
+//   SW1  stage 0 on             LD1  SPI CS low (held 0.25 s)
 //   SW2  stage 1 on             LD2  input above -40 dBFS
-//   SW3  stage 2 on             LD3  input above -1 dBFS
+//   SW3  stage 2 on             LD3  IR2 header (0xAA) received, until
+//                                    reprogrammed
 //
 // A stage switched down is bypassed (forced dry); switched up, it follows the
 // MCU's mix.
@@ -97,12 +99,26 @@ module zybo_codec_top (
         .rx_left(guitar), .rx_right(), .valid(rx_valid)
     );
 
+    logic       spi_active;
+    wire  [2:0] ir_hdr;
+
     ir_engine u_ir (
         .mclk(mclk), .fclk(fclk), .rst(rst),
         .spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs_n(spi_cs_n),
         .frame(frame), .x(guitar), .bypass(~sw_d[3:1]),
-        .s(), .out(processed), .done()
+        .s(), .out(processed), .done(),
+        .spi_active(spi_active), .ir_hdr(ir_hdr)
     );
+
+    // ---------------- SPI debug LEDs (FCLK) ----------------
+    logic [24:0] cs_hold  = '0;                 // 0.25 s = 31.8M FCLK cycles
+    logic        ir2_seen = 1'b0;
+
+    always_ff @(posedge fclk) begin
+        if (spi_active)        cs_hold <= 25'd31_808_000;
+        else if (cs_hold != 0) cs_hold <= cs_hold - 1'b1;
+        if (ir_hdr[2]) ir2_seen <= 1'b1;
+    end
 
     wire [23:0] out = sw_d[0] ? processed : 24'd0;
 
@@ -115,19 +131,14 @@ module zybo_codec_top (
     assign ac_pblrc  = lrclk;
     assign ac_reclrc = lrclk;
 
-    // ---------------- input level LEDs, 170 ms hold ----------------
+    // ---------------- input level LED, 170 ms hold ----------------
     wire  [23:0] mag = guitar[23] ? -guitar : guitar;
-    logic [12:0] sig_hold, clip_hold;
+    logic [12:0] sig_hold;
 
     always_ff @(posedge mclk)
-        if (rst) begin
-            sig_hold  <= '0;
-            clip_hold <= '0;
-        end else if (rx_valid) begin
-            sig_hold  <= (mag > 24'h014000) ? 13'h1FFF : sig_hold  - (sig_hold  != 0);
-            clip_hold <= (mag > 24'h720000) ? 13'h1FFF : clip_hold - (clip_hold != 0);
-        end
+        if (rst)           sig_hold <= '0;
+        else if (rx_valid) sig_hold <= (mag > 24'h014000) ? 13'h1FFF : sig_hold - (sig_hold != 0);
 
-    assign led = {|clip_hold, |sig_hold, init_err, init_done};
+    assign led = {ir2_seen, |sig_hold, cs_hold != 0, init_done};
 
 endmodule
