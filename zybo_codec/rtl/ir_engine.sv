@@ -20,6 +20,7 @@ module ir_engine #(
     parameter int ECHO_TAP1 = ir_pkg::ECHO_TAP1,
     parameter int ECHO_TAP2 = ir_pkg::ECHO_TAP2,
     parameter int ECHO_GAIN = ir_pkg::ECHO_GAIN,
+    parameter int MIN_WORDS = 1000,
 
     localparam int LANE_W = ir_pkg::lane_w(ir_pkg::max3(NLANES0, NLANES1, NLANES2)),
     localparam int ADDR_W = ir_pkg::max3(TAPS_AW0, TAPS_AW1, TAPS_AW2)
@@ -40,7 +41,9 @@ module ir_engine #(
     output logic [2:0]         done,
 
     output logic               spi_active = 1'b0,  // FCLK: CS low (debug)
-    output wire  [2:0]         ir_hdr           // FCLK pulse: IRn header (debug)
+    output wire  [2:0]         ir_hdr,          // FCLK pulse: IRn header (debug)
+    output wire  [2:0]         ir_end,          // FCLK pulse: IRn frame ended (debug)
+    output wire  [2:0]         ir_full          // with ir_end: >= MIN_WORDS words (debug)
 );
 
     // ---------------- SPI -> coefficient writes, mix targets ----------------
@@ -61,12 +64,14 @@ module ir_engine #(
 
     ir_ctrl #(
         .NLANES0(NLANES0), .TAPS_AW0(TAPS_AW0), .NLANES1(NLANES1), .TAPS_AW1(TAPS_AW1),
-        .NLANES2(NLANES2), .TAPS_AW2(TAPS_AW2), .WORD_W(WORD_W), .COEF_W(COEF_W)
+        .NLANES2(NLANES2), .TAPS_AW2(TAPS_AW2), .WORD_W(WORD_W), .COEF_W(COEF_W),
+        .MIN_WORDS(MIN_WORDS)
     ) u_ctrl (
         .fclk(fclk), .mclk(mclk), .rst(rst),
         .rx_byte(rx_byte), .rx_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
         .cwe(cwe), .clane(clane), .caddr(caddr), .cdata(cdata),
-        .mix_target(mix_target), .force_dry(loading), .ir_hdr(ir_hdr)
+        .mix_target(mix_target), .force_dry(loading), .ir_hdr(ir_hdr),
+        .ir_end(ir_end), .ir_full(ir_full)
     );
 
     always_ff @(posedge fclk)

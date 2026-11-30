@@ -44,12 +44,13 @@ module tb_system;
     ir_engine #(
         .NLANES0(NL[0]), .TAPS_AW0(AW[0]), .NLANES1(NL[1]), .TAPS_AW1(AW[1]),
         .NLANES2(NL[2]), .TAPS_AW2(AW[2]), .RAMP(8192),
-        .ECHO_TAP0(-1), .ECHO_TAP1(-1), .ECHO_TAP2(ECHO), .ECHO_GAIN('h4000)
+        .ECHO_TAP0(-1), .ECHO_TAP1(-1), .ECHO_TAP2(ECHO), .ECHO_GAIN('h4000),
+        .MIN_WORDS(20)
     ) dut (
         .mclk(mclk), .fclk(fclk), .rst(rst),
         .spi_sck(sck), .spi_mosi(mosi), .spi_cs_n(cs_n),
         .frame(frame), .x(x), .bypass(bypass), .s(s), .out(out), .done(done),
-        .spi_active(), .ir_hdr()
+        .spi_active(), .ir_hdr(), .ir_end(), .ir_full()
     );
 
     // ---------------- model ----------------
@@ -121,11 +122,19 @@ module tb_system;
     // debug outputs: frames seen (CS low) and IRn headers
     int   cs_frames = 0;
     int   hdrs [3]  = '{0, 0, 0};
+    int   ends [3]  = '{0, 0, 0};
+    int   fulls [3] = '{0, 0, 0};
     logic act_d     = 0;
     always @(posedge fclk) begin
         act_d <= dut.spi_active;
         if (dut.spi_active && !act_d) cs_frames++;
-        for (int st = 0; st < 3; st++) if (dut.ir_hdr[st]) hdrs[st]++;
+        for (int st = 0; st < 3; st++) begin
+            if (dut.ir_hdr[st]) hdrs[st]++;
+            if (dut.ir_end[st]) begin
+                ends[st]++;
+                if (dut.ir_full[st]) fulls[st]++;
+            end
+        end
     end
 
     task automatic frames(input int m);
@@ -233,6 +242,9 @@ module tb_system;
         if (wet[0] < 300 || wet[1] < 300 || wet[2] < 300) fail("test too weak", wet[0], wet[2]);
         if (cs_frames != 14) fail("spi_active frames", cs_frames, 14);  // 5 IR + 9 MIX frames
         if (hdrs[0] != 2 || hdrs[1] != 1 || hdrs[2] != 2) fail("IR headers (0 / 2)", hdrs[0], hdrs[2]);
+        if (ends[0] != 2 || ends[1] != 1 || ends[2] != 2) fail("IR frame ends (0 / 2)", ends[0], ends[2]);
+        // >= 20 words: IR0 96 and 50, IR1 20, IR2 32 (of 37 sent) but not 9
+        if (fulls[0] != 2 || fulls[1] != 1 || fulls[2] != 1) fail("full IR frames (0 / 2)", fulls[0], fulls[2]);
         if (errors == 0)
             $display("PASS: %0d frames checked bit-exact (%0d / %0d / %0d wet)", checks, wet[0], wet[1], wet[2]);
         else

@@ -48,7 +48,8 @@ module tb_ir_ctrl;
         .fclk(fclk), .mclk(mclk), .rst(rst),
         .rx_byte(rx_byte), .rx_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
         .cwe(cwe), .clane(clane), .caddr(caddr), .cdata(cdata),
-        .mix_target(mix_target), .force_dry(force_dry), .ir_hdr()
+        .mix_target(mix_target), .force_dry(force_dry), .ir_hdr(),
+        .ir_end(), .ir_full()
     );
 
     // ---------------- RAM copy from the write ports ----------------

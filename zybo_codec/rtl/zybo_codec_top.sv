@@ -13,7 +13,8 @@
 //   SW0  audio on               LD0  codec configured
 //   SW1  stage 0 on             LD1  SPI CS low (held 0.25 s)
 //   SW2  stage 1 on             LD2  input above -40 dBFS
-//   SW3  stage 2 on             LD3  IR2 header (0xAA) received (1 s)
+//   SW3  stage 2 on             LD3  IR2 frame ended (1 s): solid if it carried
+//                                    1000+ words, blinking if fewer
 //
 // A stage switched down is bypassed (forced dry); switched up, it follows the
 // MCU's mix.
@@ -100,26 +101,35 @@ module zybo_codec_top (
     );
 
     logic       spi_active;
-    wire  [2:0] ir_hdr;
+    wire  [2:0] ir_hdr, ir_end, ir_full;
 
     ir_engine u_ir (
         .mclk(mclk), .fclk(fclk), .rst(rst),
         .spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_cs_n(spi_cs_n),
         .frame(frame), .x(guitar), .bypass(~sw_d[3:1]),
         .s(), .out(processed), .done(),
-        .spi_active(spi_active), .ir_hdr(ir_hdr)
+        .spi_active(spi_active), .ir_hdr(ir_hdr),
+        .ir_end(ir_end), .ir_full(ir_full)
     );
 
     // ---------------- SPI debug LEDs (FCLK) ----------------
     logic [24:0] cs_hold  = '0;                 // 0.25 s = 31.8M FCLK cycles
     logic [26:0] ir2_hold = '0;                 // 1 s = 127.2M FCLK cycles
+    logic        ir2_full = 1'b0;
 
     always_ff @(posedge fclk) begin
         if (spi_active)         cs_hold  <= 25'd31_808_000;
         else if (cs_hold != 0)  cs_hold  <= cs_hold - 1'b1;
-        if (ir_hdr[2])          ir2_hold <= 27'd127_232_000;
-        else if (ir2_hold != 0) ir2_hold <= ir2_hold - 1'b1;
+        if (ir_end[2]) begin
+            ir2_hold <= 27'd127_232_000;
+            ir2_full <= ir_full[2];
+        end else if (ir2_hold != 0) begin
+            ir2_hold <= ir2_hold - 1'b1;
+        end
     end
+
+    // solid, or about 8 Hz (bit 23 of the countdown) for a short frame
+    wire ir2_led = (ir2_hold != 0) && (ir2_full || ir2_hold[23]);
 
     wire [23:0] out = sw_d[0] ? processed : 24'd0;
 
@@ -140,6 +150,6 @@ module zybo_codec_top (
         if (rst)           sig_hold <= '0;
         else if (rx_valid) sig_hold <= (mag > 24'h014000) ? 13'h1FFF : sig_hold - (sig_hold != 0);
 
-    assign led = {ir2_hold != 0, |sig_hold, cs_hold != 0, init_done};
+    assign led = {ir2_led, |sig_hold, cs_hold != 0, init_done};
 
 endmodule

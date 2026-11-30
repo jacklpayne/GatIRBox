@@ -33,6 +33,7 @@ module ir_ctrl #(
     parameter int TAPS_AW2 = ir_pkg::TAPS_AW2,
     parameter int WORD_W   = ir_pkg::WORD_W,
     parameter int COEF_W   = ir_pkg::COEF_W,
+    parameter int MIN_WORDS = 1000,             // ir_full threshold (debug)
 
     localparam int LANE_W = ir_pkg::lane_w(ir_pkg::max3(NLANES0, NLANES1, NLANES2)),
     localparam int ADDR_W = ir_pkg::max3(TAPS_AW0, TAPS_AW1, TAPS_AW2)
@@ -54,7 +55,9 @@ module ir_ctrl #(
     output logic [2:0][WORD_W-1:0]  mix_target,     // MCLK
     output logic [2:0]              force_dry,
 
-    output wire  [2:0]              ir_hdr          // FCLK pulse: valid IRn header byte
+    output wire  [2:0]              ir_hdr,         // FCLK pulse: valid IRn header byte
+    output wire  [2:0]              ir_end,         // FCLK pulse: IRn frame ended (CS rose)
+    output wire  [2:0]              ir_full         // with ir_end: >= MIN_WORDS words written
 );
 
     if (WORD_W < 8 || WORD_W % 8 != 0)
@@ -122,11 +125,14 @@ module ir_ctrl #(
         logic [LANE_W-1:0]   lane;
         logic [ADDR_W-1:0]   addr;
         logic [COEF_W-1:0]   data;
+        logic                fend     = 1'b0;   // frame ended, with fbig
+        logic                fbig     = 1'b0;
 
         wire in_range = (k < N[n]);
 
         always_ff @(posedge fclk) begin
-            we <= 1'b0;
+            we   <= 1'b0;
+            fend <= 1'b0;
             if (frst) begin
                 loading  <= 1'b0;
                 filling  <= 1'b0;
@@ -154,6 +160,8 @@ module ir_ctrl #(
                 if (loading && cs_rise) begin
                     loading <= 1'b0;
                     filling <= 1'b1;            // ends at once if k = N
+                    fend    <= 1'b1;
+                    fbig    <= (k >= MIN_WORDS);
                 end
 
                 // MIX value
@@ -175,6 +183,8 @@ module ir_ctrl #(
         assign dry_f[n] = dry;
         assign mix_f[n] = mix;
         assign mix_t[n] = tog;
+        assign ir_end[n]  = fend;
+        assign ir_full[n] = fbig;
     end
 
     // ---------------- FCLK -> MCLK ----------------
