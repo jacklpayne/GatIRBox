@@ -30,4 +30,8 @@ package ir_pkg;
         return (nlanes > 1) ? $clog2(nlanes) : 1;
     endfunction
 
+    function automatic int max3(input int a, input int b, input int c);
+        return (a > b ? a : b) > c ? (a > b ? a : b) : c;
+    endfunction
+
 endpackage

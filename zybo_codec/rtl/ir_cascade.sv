@@ -26,10 +26,8 @@ module ir_cascade #(
     parameter int COEF_W    = ir_pkg::COEF_W,
     parameter int COEF_FRAC = ir_pkg::COEF_FRAC,
 
-    localparam int LANE_W = ir_pkg::lane_w((NLANES0 > NLANES1 ? NLANES0 : NLANES1) > NLANES2 ?
-                                           (NLANES0 > NLANES1 ? NLANES0 : NLANES1) : NLANES2),
-    localparam int ADDR_W = (TAPS_AW0 > TAPS_AW1 ? TAPS_AW0 : TAPS_AW1) > TAPS_AW2 ?
-                            (TAPS_AW0 > TAPS_AW1 ? TAPS_AW0 : TAPS_AW1) : TAPS_AW2
+    localparam int LANE_W = ir_pkg::lane_w(ir_pkg::max3(NLANES0, NLANES1, NLANES2)),
+    localparam int ADDR_W = ir_pkg::max3(TAPS_AW0, TAPS_AW1, TAPS_AW2)
 )(
     input  logic                         mclk,
     input  logic                         fclk,
