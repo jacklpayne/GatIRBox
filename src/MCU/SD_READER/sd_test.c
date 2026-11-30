@@ -86,23 +86,35 @@ int main() {
         }
 
         FIL fil;
-        uint16_t buf[info.fsize/2];
+        uint8_t buf[300*1024];
         UINT bytes_read = 0;
+
+        if (info.fsize > 300*1024) {
+            printf("file too big (%lu)\n", (unsigned long)info.fsize);
+            continue;
+        }
         fr = f_open(&fil, info.fname, FA_READ);
         if(fr != FR_OK) {
             printf("f_open error: %s (%d)\n", FRESULT_str(fr), fr);
         }
         else {
-            fr = f_read(&fil, buf, info.fsize/2, &bytes_read);
-            printf("Header");
-            for (UINT i = 0; i < 22; i++) {
-                printf("%02X ", buf[i]);  // dont need to print when not using any kind of serial monitor
-                if ((i + 1) % 4 == 0) printf("\n");
-            }
-            uint16_t testBuf[1] = {0x00AF};
+            fr = f_read(&fil, buf, info.fsize, &bytes_read);
+            // printf("Header");
+            // for (UINT i = 44; i < bytes_read-44; i++) {
+            //     printf("%02X ", buf[i]);  // dont need to print when not using any kind of serial monitor
+            //     if ((i + 1) % 4 == 0) printf("\n");
+            // }
+
+            UINT nz = 0;
+            for (UINT i = 44; i < bytes_read; i++) if (buf[i]) nz++;
+            printf("read %u bytes, %u nonzero\n", bytes_read, nz);
+
+            uint16_t testBuf[2] = {0x00, 0xAF};
             gpio_put(17, 0);
-            //spi_write16_blocking(spi0, testBuf, 1);
-            spi_write16_blocking(spi0, buf + 22, (info.fsize/2) - 22);
+            //spi_write16_blocking(spi0, testBuf, 2);
+            buf[43] = 0b10101010;
+            spi_write_blocking(spi0, buf + 43, 1);
+            spi_write_blocking(spi0, buf + 44, bytes_read - 44);
             gpio_put(17, 1);
         }
         f_close(&fil);
