@@ -25,6 +25,10 @@ module ir_cascade #(
     parameter int WORD_W    = ir_pkg::WORD_W,
     parameter int COEF_W    = ir_pkg::COEF_W,
     parameter int COEF_FRAC = ir_pkg::COEF_FRAC,
+    parameter int ECHO_TAP0 = ir_pkg::ECHO_TAP0,
+    parameter int ECHO_TAP1 = ir_pkg::ECHO_TAP1,
+    parameter int ECHO_TAP2 = ir_pkg::ECHO_TAP2,
+    parameter int ECHO_GAIN = ir_pkg::ECHO_GAIN,
 
     localparam int LANE_W = ir_pkg::lane_w(ir_pkg::max3(NLANES0, NLANES1, NLANES2)),
     localparam int ADDR_W = ir_pkg::max3(TAPS_AW0, TAPS_AW1, TAPS_AW2)
@@ -56,12 +60,14 @@ module ir_cascade #(
     for (genvar n = 0; n < 3; n++) begin : stage
         localparam int NL = (n == 0) ? NLANES0  : (n == 1) ? NLANES1  : NLANES2;
         localparam int AW = (n == 0) ? TAPS_AW0 : (n == 1) ? TAPS_AW1 : TAPS_AW2;
+        localparam int ET = (n == 0) ? ECHO_TAP0 : (n == 1) ? ECHO_TAP1 : ECHO_TAP2;
 
         logic signed [23:0] y, xd;
 
         ir_bridge #(
             .NLANES(NL), .TAPS_AW(AW),
-            .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC)
+            .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC),
+            .ECHO_TAP(ET), .ECHO_GAIN(ECHO_GAIN)
         ) u_ir (
             .mclk(mclk), .fclk(fclk), .rst(rst), .frame(frame), .x(in[n]),
             .y(y), .xd(xd), .done(done[n]),

@@ -8,12 +8,12 @@
 // outputs. The MCU loads the three IRs and sets their mixes over SPI on Pmod
 // JE. From reset every stage is fully wet with a unit-impulse IR, so audio
 // passes through until an IR is loaded, and a loaded IR is heard at once.
+// Stage 2 also starts with a test echo: -6 dB at 0.5 s (ir_pkg::ECHO_TAP2).
 //
 //   SW0  audio on               LD0  codec configured
 //   SW1  stage 0 on             LD1  SPI CS low (held 0.25 s)
 //   SW2  stage 1 on             LD2  input above -40 dBFS
-//   SW3  stage 2 on             LD3  IR2 header (0xAA) received, until
-//                                    reprogrammed
+//   SW3  stage 2 on             LD3  IR2 header (0xAA) received (1 s)
 //
 // A stage switched down is bypassed (forced dry); switched up, it follows the
 // MCU's mix.
@@ -112,12 +112,13 @@ module zybo_codec_top (
 
     // ---------------- SPI debug LEDs (FCLK) ----------------
     logic [24:0] cs_hold  = '0;                 // 0.25 s = 31.8M FCLK cycles
-    logic        ir2_seen = 1'b0;
+    logic [26:0] ir2_hold = '0;                 // 1 s = 127.2M FCLK cycles
 
     always_ff @(posedge fclk) begin
-        if (spi_active)        cs_hold <= 25'd31_808_000;
-        else if (cs_hold != 0) cs_hold <= cs_hold - 1'b1;
-        if (ir_hdr[2]) ir2_seen <= 1'b1;
+        if (spi_active)         cs_hold  <= 25'd31_808_000;
+        else if (cs_hold != 0)  cs_hold  <= cs_hold - 1'b1;
+        if (ir_hdr[2])          ir2_hold <= 27'd127_232_000;
+        else if (ir2_hold != 0) ir2_hold <= ir2_hold - 1'b1;
     end
 
     wire [23:0] out = sw_d[0] ? processed : 24'd0;
@@ -139,6 +140,6 @@ module zybo_codec_top (
         if (rst)           sig_hold <= '0;
         else if (rx_valid) sig_hold <= (mag > 24'h014000) ? 13'h1FFF : sig_hold - (sig_hold != 0);
 
-    assign led = {ir2_seen, |sig_hold, cs_hold != 0, init_done};
+    assign led = {ir2_hold != 0, |sig_hold, cs_hold != 0, init_done};
 
 endmodule

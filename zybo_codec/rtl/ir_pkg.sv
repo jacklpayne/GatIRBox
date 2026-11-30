@@ -11,6 +11,8 @@
 // NLANESn    stage n lanes (DSPs); TAPS_AWn: log2 taps per lane
 // FRAME_CLKS FCLK cycles per 48 kHz frame (127.23 MHz), the per-stage budget
 // HDR_SYNC   top 5 bits of an SPI frame's header byte; the low 3 are the target
+// ECHO_TAPn  power-up IR: every stage starts as a unit impulse; ECHO_TAPn >= 0
+//            adds a tap of ECHO_GAIN there, a test delay (-1: none)
 
 package ir_pkg;
 
@@ -28,6 +30,11 @@ package ir_pkg;
     localparam int FRAME_CLKS = 2646;
 
     localparam bit [4:0] HDR_SYNC = 5'b10101;
+
+    localparam int ECHO_TAP0  = -1;
+    localparam int ECHO_TAP1  = -1;
+    localparam int ECHO_TAP2  = 24000;          // 0.5 s
+    localparam int ECHO_GAIN  = 'h4000;         // 0.5 (-6 dB) at Q1.15
 
     // Width of a lane index (clane) for a stage of nlanes lanes
     function automatic int lane_w(input int nlanes);

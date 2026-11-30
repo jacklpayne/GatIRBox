@@ -4,7 +4,7 @@
 // bit-exactly against a direct convolution and blend once it has settled.
 //
 //   - all stages fully wet from reset, passing the input while unloaded
-//     (power-up impulse), then dry with MIX = 0
+//     (power-up impulse, plus stage 2's test echo), then dry with MIX = 0
 //   - full, short and over-long IR loads, then three different mixes
 //   - bypass on one stage
 //   - reloading an IR the MCU's way (MIX to 0, load, MIX back)
@@ -26,6 +26,7 @@ module tb_system;
     localparam int NMAX   = ir_pkg::max3(N[0], N[1], N[2]);
     localparam int FRAMES = 900;
     localparam int SETTLE = 12;                 // fades take at most 8 samples at RAMP = 8192
+    localparam int ECHO   = 20;                 // stage 2 power-up echo tap (lane 2, address 4)
 
     logic mclk = 0, fclk = 0, rst = 1;
     always #40.690 mclk = ~mclk;                // 12.288 MHz
@@ -42,7 +43,8 @@ module tb_system;
 
     ir_engine #(
         .NLANES0(NL[0]), .TAPS_AW0(AW[0]), .NLANES1(NL[1]), .TAPS_AW1(AW[1]),
-        .NLANES2(NL[2]), .TAPS_AW2(AW[2]), .RAMP(8192)
+        .NLANES2(NL[2]), .TAPS_AW2(AW[2]), .RAMP(8192),
+        .ECHO_TAP0(-1), .ECHO_TAP1(-1), .ECHO_TAP2(ECHO), .ECHO_GAIN('h4000)
     ) dut (
         .mclk(mclk), .fclk(fclk), .rst(rst),
         .spi_sck(sck), .spi_mosi(mosi), .spi_cs_n(cs_n),
@@ -56,7 +58,7 @@ module tb_system;
     int                       g [3] = '{'hFFFF, 'hFFFF, 'hFFFF};  // settled gains, wet from reset
 
     localparam int UNITY = 'h7FFF;              // power-up impulse, tap 0
-    initial foreach (h[st, t]) h[st][t] = (t == 0) ? UNITY : 0;
+    initial foreach (h[st, t]) h[st][t] = (t == 0) ? UNITY : (st == 2 && t == ECHO) ? 'h4000 : 0;
 
     function automatic logic signed [23:0] clamp(input logic signed [63:0] v);
         return (v > 64'sd8388607) ? 24'sh7FFFFF : (v < -64'sd8388608) ? 24'sh800000 : v[23:0];
