@@ -7,7 +7,7 @@
 #include "hw_config.h"
 #include "pico/stdio_usb.h"
 
-//#define 
+#define CS = 21;
 //TODO create functions for transfer logic, add functionality for the new struct, generally clean up code
 struct currentIr{
     char name;
@@ -29,9 +29,9 @@ int main() {
     time_init();
 
 
-    gpio_init(17);
-    gpio_set_dir(17, GPIO_OUT);
-    gpio_put(17, 1);
+    gpio_init(CS);
+    gpio_set_dir(CS, GPIO_OUT);
+    gpio_put(CS, 1);
 
     //spi_set_format(spi1, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
 
@@ -110,12 +110,12 @@ int main() {
             printf("read %u bytes, %u nonzero\n", bytes_read, nz);
 
             uint16_t testBuf[2] = {0x00, 0xAF};
-            gpio_put(17, 0);
+            gpio_put(CS, 0);
             //spi_write16_blocking(spi0, testBuf, 2);
             buf[43] = 0b10101010;
             spi_write_blocking(spi0, buf + 43, 1);
             spi_write_blocking(spi0, buf + 44, bytes_read - 44);
-            gpio_put(17, 1);
+            gpio_put(CS, 1);
         }
         f_close(&fil);
     }

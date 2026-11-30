@@ -49,7 +49,7 @@ static spi_t spi = {
 
 static sd_spi_if_t spi_if = {
     .spi = &spi,
-    .ss_gpio = 21,
+    .ss_gpio = 17,
 };
 
 static sd_card_t sd_card = {
