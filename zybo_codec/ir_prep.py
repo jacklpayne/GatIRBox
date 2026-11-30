@@ -1,28 +1,42 @@
 #!/usr/bin/env python3
-"""Make the coefficient file for one ir_conv stage.
+"""Make an IR file for one stage, for the MCU to stream to the FPGA.
 
-    python ir_prep.py "UEMT250 0.8s.aif" -o ir/stage1.mem
-    python ir_prep.py comb:500:0.9 -o ir/stage2.mem --lanes 4 --max-gain 12
+    python ir_prep.py "UEMT250 0.8s.aif" --stage 2 -o plate.bin
+    python ir_prep.py comb:500:0.9 --stage 0 --max-gain 12 -o comb.bin
 
 The source is a WAV or AIFF file (left channel, any rate), or comb:HZ:FEEDBACK
 for a feedback comb's impulse response. Files are resampled to 48 kHz and
-trimmed of leading silence. The IR is cut to lanes x taps with a short fade,
-then scaled to play at --level dB against the dry signal (80 Hz - 6 kHz), with
-its response peak capped at --max-gain dB. ir_mix crossfades dry to wet, so the
-default 0 dB keeps the loudness steady as the mix changes.
+trimmed of leading silence. The IR is cut to the stage's length with a short
+fade, then scaled to play at --level dB against the dry signal (80 Hz - 6 kHz),
+with its response peak capped at --max-gain dB. ir_mix crossfades dry to wet,
+so the default 0 dB keeps the loudness steady as the mix changes.
 
-Output: one hex word per tap index, holding that tap of every lane (lane 0 in
-the low bits), --bits wide with --frac fraction bits: Q1.15 by default, to
-match COEF_W / COEF_FRAC in rtl/ir_pkg.sv. Needs numpy.
+Stage sizes (NLANESn x 2^TAPS_AWn taps) and the number formats (WORD_W,
+COEF_W, COEF_FRAC) are read from rtl/ir_pkg.sv, so the file always matches
+the FPGA build. --lanes / --taps / --bits / --frac / --word override them.
+
+Output: the IRn frame payload, ready to send byte for byte after the IRn header:
+big-endian WORD_W-bit words in time order (tap 0 first), each holding a
+COEF_W-bit two's complement coefficient with COEF_FRAC fraction bits (Q1.15 by
+default) in its top bits. Trailing zero taps are left off, since the FPGA fills
+the rest of the stage with zeros. Needs numpy.
 """
 import argparse
 import math
+import re
 import struct
 from pathlib import Path
 
 import numpy as np
 
 FS = 48000
+PKG = Path(__file__).resolve().parent / "rtl" / "ir_pkg.sv"
+
+
+def pkg_params():
+    """The integer localparams of ir_pkg.sv, e.g. {"WORD_W": 16, ...}."""
+    text = PKG.read_text()
+    return {k: int(v) for k, v in re.findall(r"localparam\s+int\s+(\w+)\s*=\s*(\d+)\s*;", text)}
 
 
 def chunks(d, endian):
@@ -124,18 +138,27 @@ def response(h):
 
 
 def main():
+    p = pkg_params()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", help="WAV / AIFF file, or comb:HZ:FEEDBACK")
-    ap.add_argument("-o", "--out", type=Path, required=True)
-    ap.add_argument("--lanes", type=int, default=18)
-    ap.add_argument("--taps", type=int, default=2048, help="taps per lane, a power of 2")
+    ap.add_argument("-o", "--out", type=Path, required=True, help="output .bin")
+    ap.add_argument("--stage", type=int, choices=(0, 1, 2), help="size the IR for this stage")
+    ap.add_argument("--lanes", type=int, help="lanes, instead of --stage")
+    ap.add_argument("--taps", type=int, help="taps per lane, a power of 2, instead of --stage")
     ap.add_argument("--level", type=float, default=0.0, help="dB vs dry (default 0)")
     ap.add_argument("--max-gain", type=float, default=6.0, help="peak cap, dB vs dry (default 6)")
-    ap.add_argument("--bits", type=int, default=16, help="coefficient width, COEF_W (default 16)")
-    ap.add_argument("--frac", type=int, default=15, help="fraction bits, COEF_FRAC (default 15)")
+    ap.add_argument("--bits", type=int, default=p["COEF_W"], help=f"COEF_W (default {p['COEF_W']})")
+    ap.add_argument("--frac", type=int, default=p["COEF_FRAC"], help=f"COEF_FRAC (default {p['COEF_FRAC']})")
+    ap.add_argument("--word", type=int, default=p["WORD_W"], help=f"WORD_W (default {p['WORD_W']})")
     a = ap.parse_args()
-    if not 0 <= a.frac < a.bits:
-        ap.error("--frac must be from 0 to --bits - 1")
+
+    if a.stage is not None:
+        a.lanes = a.lanes or p[f"NLANES{a.stage}"]
+        a.taps = a.taps or 1 << p[f"TAPS_AW{a.stage}"]
+    if not a.lanes or not a.taps:
+        ap.error("give --stage, or both --lanes and --taps")
+    if not 0 <= a.frac < a.bits <= a.word or a.word % 8:
+        ap.error("need 0 <= --frac < --bits <= --word, with --word a multiple of 8")
 
     ntaps = a.lanes * a.taps
     if a.source.startswith("comb:"):
@@ -151,20 +174,17 @@ def main():
     lim = 1 << (a.bits - 1)
     q = np.clip(np.round(h * g * (1 << a.frac)), -lim, lim - 1).astype(np.int64)
 
-    mask = (1 << a.bits) - 1
-    fmt = f"Q{a.bits - a.frac}.{a.frac}"
-    lines = [f"// {Path(a.source).name}: {a.lanes} lanes x {a.taps} taps, {fmt}, from ir_prep.py"]
-    for i in range(a.taps):
-        word = 0
-        for j in range(a.lanes):
-            word |= (int(q[j * a.taps + i]) & mask) << (a.bits * j)
-        lines.append(f"{word:0{math.ceil(a.lanes * a.bits / 4)}x}")
+    nz = np.flatnonzero(q)
+    q = q[:nz[-1] + 1] if len(nz) else q[:0]                # the FPGA zero-fills the rest
+    words = (q & ((1 << a.bits) - 1)) << (a.word - a.bits)
+    data = b"".join(int(w).to_bytes(a.word // 8, "big") for w in words)
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text("\n".join(lines) + "\n", newline="\n")
+    a.out.write_bytes(data)
 
     rms, peak = response(h * g)
     cut = f"{10 * math.log10(lost):.0f} dB" if lost > 0 else "none"
-    print(f"{a.out}: {ntaps / FS:.3f} s, level {20 * math.log10(rms):+.1f} dB, "
+    print(f"{a.out}: {len(q)} of {ntaps} taps ({ntaps / FS:.3f} s), {len(data)} bytes, "
+          f"Q{a.bits - a.frac}.{a.frac}, level {20 * math.log10(rms):+.1f} dB, "
           f"peak {20 * math.log10(peak):+.1f} dB, energy cut off {cut}")
 
 

@@ -3,7 +3,8 @@
 // sets their mixes while audio frames run, and every stage's output is checked
 // bit-exactly against a direct convolution and blend once it has settled.
 //
-//   - all stages dry before anything is loaded
+//   - all stages fully wet from reset, passing the input while unloaded
+//     (power-up impulse, plus stage 2's test echo), then dry with MIX = 0
 //   - full, short and over-long IR loads, then three different mixes
 //   - bypass on one stage
 //   - reloading an IR the MCU's way (MIX to 0, load, MIX back)
@@ -25,6 +26,7 @@ module tb_system;
     localparam int NMAX   = ir_pkg::max3(N[0], N[1], N[2]);
     localparam int FRAMES = 900;
     localparam int SETTLE = 12;                 // fades take at most 8 samples at RAMP = 8192
+    localparam int ECHO   = 20;                 // stage 2 power-up echo tap (lane 2, address 4)
 
     logic mclk = 0, fclk = 0, rst = 1;
     always #40.690 mclk = ~mclk;                // 12.288 MHz
@@ -41,19 +43,22 @@ module tb_system;
 
     ir_engine #(
         .NLANES0(NL[0]), .TAPS_AW0(AW[0]), .NLANES1(NL[1]), .TAPS_AW1(AW[1]),
-        .NLANES2(NL[2]), .TAPS_AW2(AW[2]), .RAMP(8192)
+        .NLANES2(NL[2]), .TAPS_AW2(AW[2]), .RAMP(8192),
+        .ECHO_TAP0(-1), .ECHO_TAP1(-1), .ECHO_TAP2(ECHO), .ECHO_GAIN('h4000)
     ) dut (
         .mclk(mclk), .fclk(fclk), .rst(rst),
         .spi_sck(sck), .spi_mosi(mosi), .spi_cs_n(cs_n),
-        .frame(frame), .x(x), .bypass(bypass), .s(s), .out(out), .done(done)
+        .frame(frame), .x(x), .bypass(bypass), .s(s), .out(out), .done(done),
+        .spi_active(), .ir_hdr()
     );
 
     // ---------------- model ----------------
     logic signed [COEF_W-1:0] h [3][NMAX];      // what each stage should hold
     logic signed [23:0]       in [3][0:FRAMES]; // each stage's input per frame
-    int                       g [3] = '{0, 0, 0};  // settled gains
+    int                       g [3] = '{'hFFFF, 'hFFFF, 'hFFFF};  // settled gains, wet from reset
 
-    initial foreach (h[st, t]) h[st][t] = 0;
+    localparam int UNITY = 'h7FFF;              // power-up impulse, tap 0
+    initial foreach (h[st, t]) h[st][t] = (t == 0) ? UNITY : (st == 2 && t == ECHO) ? 'h4000 : 0;
 
     function automatic logic signed [23:0] clamp(input logic signed [63:0] v);
         return (v > 64'sd8388607) ? 24'sh7FFFFF : (v < -64'sd8388608) ? 24'sh800000 : v[23:0];
@@ -113,6 +118,16 @@ module tb_system;
     always @(posedge mclk)
         if (tracking && dut.u_cascade.stage[0].u_mix.g < gmin) gmin = dut.u_cascade.stage[0].u_mix.g;
 
+    // debug outputs: frames seen (CS low) and IRn headers
+    int   cs_frames = 0;
+    int   hdrs [3]  = '{0, 0, 0};
+    logic act_d     = 0;
+    always @(posedge fclk) begin
+        act_d <= dut.spi_active;
+        if (dut.spi_active && !act_d) cs_frames++;
+        for (int st = 0; st < 3; st++) if (dut.ir_hdr[st]) hdrs[st]++;
+    end
+
     task automatic frames(input int m);
         automatic int t = n + m;
         wait (n >= t);
@@ -131,9 +146,17 @@ module tb_system;
         end
     endtask
 
+    task automatic hdr(input logic [7:0] b);
+        for (int i = 7; i >= 0; i--) begin
+            mosi = b[i];
+            #50 sck = 1;
+            #50 sck = 0;
+        end
+    endtask
+
     task automatic ir(input int st, input int cnt_w);
         #50 cs_n = 0;
-        #50 bits(16'hA000 | st);
+        #50 hdr(8'hA8 | st);
         for (int k = 0; k < cnt_w; k++) begin
             automatic logic [W-1:0] v = (st == 2) ? $urandom : ($urandom & 16'h0FFF) - 16'h0800;
             bits(v);
@@ -146,7 +169,7 @@ module tb_system;
 
     task automatic mix(input int st, input logic [W-1:0] v);
         #50 cs_n = 0;
-        #50 bits(16'hA003 + st);
+        #50 hdr(8'hAB + st);
         bits(v);
         #50 cs_n = 1;
         #100;
@@ -157,8 +180,14 @@ module tb_system;
         repeat (20) @(posedge mclk);
         rst = 0;
 
-        // dry until anything is loaded
+        // wet from reset; unloaded stages pass the input (impulse, 1 - 2^-15)
         frames(SETTLE); check_en = 1;
+        frames(40);
+
+        // MIX = 0: dry
+        quiet;
+        for (int st = 0; st < 3; st++) begin mix(st, 16'h0000); g[st] = 0; end
+        resume;
         frames(40);
 
         // load all three while audio runs, then mix
@@ -202,6 +231,8 @@ module tb_system;
         frames(100);
 
         if (wet[0] < 300 || wet[1] < 300 || wet[2] < 300) fail("test too weak", wet[0], wet[2]);
+        if (cs_frames != 14) fail("spi_active frames", cs_frames, 14);  // 5 IR + 9 MIX frames
+        if (hdrs[0] != 2 || hdrs[1] != 1 || hdrs[2] != 2) fail("IR headers (0 / 2)", hdrs[0], hdrs[2]);
         if (errors == 0)
             $display("PASS: %0d frames checked bit-exact (%0d / %0d / %0d wet)", checks, wet[0], wet[1], wet[2]);
         else

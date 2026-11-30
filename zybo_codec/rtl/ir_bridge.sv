@@ -9,7 +9,9 @@ module ir_bridge #(
     parameter int TAPS_AW   = 11,
     parameter int WORD_W    = ir_pkg::WORD_W,
     parameter int COEF_W    = ir_pkg::COEF_W,
-    parameter int COEF_FRAC = ir_pkg::COEF_FRAC
+    parameter int COEF_FRAC = ir_pkg::COEF_FRAC,
+    parameter int ECHO_TAP  = -1,
+    parameter int ECHO_GAIN = 0
 )(
     input  logic               mclk,
     input  logic               fclk,
@@ -53,7 +55,8 @@ module ir_bridge #(
 
     ir_conv #(
         .NLANES(NLANES), .TAPS_AW(TAPS_AW),
-        .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC)
+        .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC),
+        .ECHO_TAP(ECHO_TAP), .ECHO_GAIN(ECHO_GAIN)
     ) u_conv (
         .clk   (fclk),
         .rst   (rst_s[2]),

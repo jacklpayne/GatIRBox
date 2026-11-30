@@ -11,9 +11,12 @@
 // saturated. Coefficients are COEF_W-bit two's complement with COEF_FRAC
 // fraction bits (Q1.15 by default).
 //
-// Each lane has its own coefficient RAM, zero at power-up. Tap k of the IR is
-// lane k >> TAPS_AW, address k[TAPS_AW-1:0]; it is written through the cwe
-// port, which works at any time, including while the engine runs.
+// Each lane has its own coefficient RAM. At power-up the IR is a unit impulse
+// (tap 0 = 1.0, or the largest coefficient if 1.0 doesn't fit, 0x7FFF at
+// Q1.15), so an unloaded stage passes its input even when set wet, plus
+// ECHO_GAIN at tap ECHO_TAP if that is in range (a test delay). Tap k of
+// the IR is lane k >> TAPS_AW, address k[TAPS_AW-1:0]; it is written through
+// the cwe port, which works at any time, including while the engine runs.
 
 module ir_conv #(
     parameter int NLANES     = 18,
@@ -21,7 +24,9 @@ module ir_conv #(
     parameter int WORD_W     = ir_pkg::WORD_W,
     parameter int COEF_W     = ir_pkg::COEF_W,
     parameter int COEF_FRAC  = ir_pkg::COEF_FRAC,
-    parameter int FRAME_CLKS = ir_pkg::FRAME_CLKS
+    parameter int FRAME_CLKS = ir_pkg::FRAME_CLKS,
+    parameter int ECHO_TAP   = -1,              // power-up echo tap, -1: none
+    parameter int ECHO_GAIN  = 0
 )(
     input  logic               clk,
     input  logic               rst,
@@ -37,6 +42,7 @@ module ir_conv #(
 );
 
     localparam int TAPS  = 1 << TAPS_AW;
+    localparam int UNITY = (COEF_FRAC < COEF_W - 1) ? (1 << COEF_FRAC) : (1 << (COEF_W - 1)) - 1;
     localparam int SHIFT = (WORD_W - 1) + COEF_FRAC - 23;  // Q0.(WORD_W-1) * Qx.COEF_FRAC -> Q0.23
 
     // ---------------- parameter checks ----------------
@@ -85,6 +91,17 @@ module ir_conv #(
         fin   <= v[2] & last[2] & ~rst;
     end
 
+    // ---------------- power-up IR ----------------
+    typedef logic signed [COEF_W-1:0] coef_t [TAPS];
+
+    function automatic coef_t coef_init(input int j);
+        coef_t c = '{default: '0};
+        if (j == 0) c[0] = COEF_W'(UNITY);
+        if (ECHO_TAP >= 0 && ECHO_TAP < NLANES * TAPS && (ECHO_TAP >> TAPS_AW) == j)
+            c[ECHO_TAP & (TAPS - 1)] = COEF_W'(ECHO_GAIN);
+        return c;
+    endfunction
+
     // ---------------- lanes ----------------
     wire [(NLANES+1)*WORD_W-1:0] chain;          // lane j writes chain[j], evicts chain[j+1]
     wire [NLANES*48-1:0]         acc_all;
@@ -92,7 +109,7 @@ module ir_conv #(
 
     for (genvar j = 0; j < NLANES; j++) begin : lane
         (* ram_style = "block" *)
-        logic signed [COEF_W-1:0]        coef [TAPS] = '{default: '0};
+        logic signed [COEF_W-1:0]        coef [TAPS] = coef_init(j);
         logic signed [WORD_W-1:0]        hist [TAPS] = '{default: '0};
         logic signed [WORD_W-1:0]        h_q = '0, a_r;
         logic signed [COEF_W-1:0]        c_q, b_r;
