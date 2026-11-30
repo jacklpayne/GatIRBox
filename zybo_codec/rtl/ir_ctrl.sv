@@ -1,10 +1,12 @@
 // ir_ctrl.sv
-// Decodes the MCU's SPI frames from spi_rx (FCLK) into coefficient writes for
-// the three stages and mix values for their ir_mix (MCLK).
+// Decodes the MCU's SPI frames from spi_rx (bytes, FCLK) into coefficient
+// writes for the three stages and mix values for their ir_mix (MCLK).
 //
-// Every CS-low frame starts with a header word: [WORD_W-1 -: 4] = 4'hA sync,
-// [2:0] = target, 0-2 = IR0-IR2, 3-5 = MIX0-MIX2. A bad sync or target 6-7
-// ignores the whole frame.
+// Every CS-low frame starts with a header byte: [7:3] = HDR_SYNC (5'b10101),
+// [2:0] = target, 0-2 = IR0-IR2, 3-5 = MIX0-MIX2, so 0xA8-0xAD. A bad sync or
+// target 6-7 ignores the whole frame. The payload bytes that follow are taken
+// WORD_W / 8 at a time, MSB first, as WORD_W-bit words; a partial word when CS
+// rises is dropped.
 //
 // IRn: payload word k is tap k of stage n (top COEF_W bits). Words past
 // N = NLANESn << TAPS_AWn are ignored. When CS rises, taps k..N-1 are written
@@ -37,8 +39,8 @@ module ir_ctrl #(
     input  logic                    mclk,
     input  logic                    rst,            // MCLK domain
 
-    input  logic [WORD_W-1:0]       word,           // from spi_rx, FCLK
-    input  logic                    word_valid,
+    input  logic [7:0]              rx_byte,        // from spi_rx, FCLK
+    input  logic                    rx_valid,
     input  logic                    cs_fall,
     input  logic                    cs_rise,
 
@@ -51,8 +53,8 @@ module ir_ctrl #(
     output logic [2:0]              force_dry
 );
 
-    if (WORD_W < 8)
-        $error("ir_ctrl: WORD_W = %0d leaves no room for the header", WORD_W);
+    if (WORD_W < 8 || WORD_W % 8 != 0)
+        $error("ir_ctrl: WORD_W = %0d must be a whole number of bytes", WORD_W);
 
     localparam int NL [3] = '{NLANES0, NLANES1, NLANES2};
     localparam int AW [3] = '{TAPS_AW0, TAPS_AW1, TAPS_AW2};
@@ -65,15 +67,39 @@ module ir_ctrl #(
     wire frst = rst_s[2];
 
     // ---------------- header ----------------
-    logic hdr = 1'b0;                           // next word is a header
+    logic hdr = 1'b0;                           // next byte is a header
 
-    wire [2:0] tsel   = word[2:0];
-    wire       hdr_ok = word_valid && hdr && word[WORD_W-1 -: 4] == 4'hA;
+    wire [2:0] tsel   = rx_byte[2:0];
+    wire       hdr_ok = rx_valid && hdr && rx_byte[7:3] == ir_pkg::HDR_SYNC;
 
     always_ff @(posedge fclk)
         if (frst || cs_rise) hdr <= 1'b0;
         else if (cs_fall)    hdr <= 1'b1;
-        else if (word_valid) hdr <= 1'b0;
+        else if (rx_valid)   hdr <= 1'b0;
+
+    // ---------------- payload bytes -> words ----------------
+    localparam int NB = WORD_W / 8;
+
+    logic [WORD_W-1:0]         word;
+    logic                      word_valid = 1'b0;
+    logic [$clog2(NB+1)-1:0]   nb = '0;         // bytes of the current word so far
+
+    wire [WORD_W+7:0] word_in = {word, rx_byte};
+
+    always_ff @(posedge fclk) begin
+        word_valid <= 1'b0;
+        if (frst || cs_fall || cs_rise) begin
+            nb <= '0;
+        end else if (rx_valid && !hdr) begin
+            word <= word_in[WORD_W-1:0];
+            if (nb == NB - 1) begin
+                nb         <= '0;
+                word_valid <= 1'b1;
+            end else begin
+                nb <= nb + 1'b1;
+            end
+        end
+    end
 
     // ---------------- per stage ----------------
     wire [2:0]              dry_f;
