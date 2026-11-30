@@ -1,66 +1,111 @@
 #include <stdio.h>
-//
+#include <stdlib.h>
 #include "f_util.h"
 #include "ff.h"
 #include "pico/stdlib.h"
-#include "rtc.h"
-//
+#include "my_rtc.h"
 #include "hw_config.h"
+#include "pico/stdio_usb.h"
+
+//#define 
+//TODO create functions for transfer logic, add functionality for the new struct, generally clean up code
+struct currentIr{
+    char name;
+    bool mixChanged;
+    uint16_t newMixed;
+    bool irChanged;
+    uint16_t newIr;
+};
+
 
 int main() {
     stdio_init_all();
 
-    // while (!stdio_usb_connected()) {  // need to comment out when running uart or just without pUTTY in general
-    //     sleep_ms(100);
-    // }
-    // sleep_ms(500);
+    while (!stdio_usb_connected()) {  // need to comment out when running uart or just without pUTTY in general
+        sleep_ms(100);
+    }
+    sleep_ms(500);
 
     time_init();
 
 
-    uart_init(uart0, 115200);
-    gpio_set_function(0, GPIO_FUNC_UART);
-    
+    gpio_init(17);
+    gpio_set_dir(17, GPIO_OUT);
+    gpio_put(17, 1);
+
+    //spi_set_format(spi1, 16, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+
 
     sd_card_t *pSD = sd_get_by_num(0);
-    FRESULT fr = f_mount(&pSD->fatfs, pSD->pcName, 1);
+    FRESULT fr = f_mount(&pSD->state.fatfs, "", 1);
     if (FR_OK != fr) panic("f_mount error: %s (%d)\n", FRESULT_str(fr), fr);;
 
     DIR dir;
     FILINFO info;
 
-    fr = f_opendir(&dir, "/"); //TODO: save dir/file objects to vector or arrayto be able to load them without going back to dir when rereading files
+    FILINFO saved_dir[64] = {0};
+    int saved_count = 0;
+
+    fr = f_opendir(&dir, "/");
     if (fr != FR_OK) {
         printf("f_opendir error: %s (%d)\n", FRESULT_str(fr), fr);
-    } else {
+    }
+    else {
         fr = f_readdir(&dir, &info);
         while (true) {
             fr = f_readdir(&dir, &info);
             if (fr != FR_OK || info.fname[0] == 0) break;
-            // for(int i = 0; i < len(info.fname); i++){ //debug for info
-            //     printf(info.fname[i]);
-            }
+            saved_dir[saved_count] = info;
+            saved_count++;
         }
         f_closedir(&dir);
     }
-
-    FIL fil;
-    uint8_t buf[info.fsize];
-    UINT bytes_read = 0;
-    fr = f_open(&fil, "simpleIR.wav", FA_READ); // TODO: find a way to pass in a var for the name of the file
-    if (fr != FR_OK) {
-        printf("f_open error: %s (%d)\n", FRESULT_str(fr), fr);
-    }
-    else {
-        fr = f_read(&fil, buf, info.fsize, &bytes_read);
-        for (UINT i = 0; i < bytes_read; i++) {
-            //printf("%02X ", buf[i]);  // dont need to print when not using any kind of serial monitor
-            //if ((i + 1) % 16 == 0) printf("\n");
+    
+        printf("File options:\n");
+        for(int i = 0; i < saved_count; i++){
+            printf("%d. %s\n", i + 1, saved_dir[i].fname);
         }
-    }
-    uart_write_blocking(uart0, buf, bytes_read);
+    while(true){
+        int choice = -1;
+        while(true){
+            printf("Enter file number: \n");
+            fflush(stdout);
 
-    f_close(&fil);
-    f_unmount(pSD->pcName);
+            if (scanf("%d", &choice) != 1) {
+                printf("\nInvalid input\n");
+                choice = -1;
+            } else {
+                choice--;
+                info = saved_dir[choice];
+                break;
+            }
+
+            if (choice < 0 || choice >= saved_count) {
+                printf("\nInvalid choice\n");
+            }
+        }
+
+        FIL fil;
+        uint16_t buf[info.fsize/2];
+        UINT bytes_read = 0;
+        fr = f_open(&fil, info.fname, FA_READ);
+        if(fr != FR_OK) {
+            printf("f_open error: %s (%d)\n", FRESULT_str(fr), fr);
+        }
+        else {
+            fr = f_read(&fil, buf, info.fsize/2, &bytes_read);
+            printf("Header");
+            for (UINT i = 0; i < 22; i++) {
+                printf("%02X ", buf[i]);  // dont need to print when not using any kind of serial monitor
+                if ((i + 1) % 4 == 0) printf("\n");
+            }
+            uint16_t testBuf[1] = {0x00AF};
+            gpio_put(17, 0);
+            //spi_write16_blocking(spi0, testBuf, 1);
+            spi_write16_blocking(spi0, buf + 22, (info.fsize/2) - 22);
+            gpio_put(17, 1);
+        }
+        f_close(&fil);
+    }
+    f_unmount("");
 }
-//TODO: may need to make new inst of spi_t struct to have spi0 and spi1 need to figure out how to actually send the info over spi
