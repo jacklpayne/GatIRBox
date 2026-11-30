@@ -1,4 +1,4 @@
-// i2c_master_wr.v
+// i2c_master_wr.sv
 // write-only I2C master
 //   byte0 = {7-bit device addr, W=0}
 //   byte1 = {reg_addr[6:0], data[8]}
@@ -7,42 +7,39 @@
 // SCL frequency = clk / (4 * QDIV). With 12.288 MHz and QDIV=64 -> 48 kHz.
 
 module i2c_master_wr #(
-    parameter integer QDIV = 64            // clk cycles per quarter SCL period
+    parameter int QDIV = 64                // clk cycles per quarter SCL period
 )(
-    input  wire       clk,
-    input  wire       rst,
-    input  wire       start,               // 1-cycle pulse, ignored while busy
-    input  wire [7:0] b0,
-    input  wire [7:0] b1,
-    input  wire [7:0] b2,
-    output reg        busy,
-    output reg        done,                // 1-cycle pulse when STOP finished
-    output reg        nack,                // valid with done: some byte got NACK
-    output reg        scl_low,
-    output reg        sda_low,
-    input  wire       sda_in               // raw pad input
+    input  logic       clk,
+    input  logic       rst,
+    input  logic       start,              // 1-cycle pulse, ignored while busy
+    input  logic [7:0] b0,
+    input  logic [7:0] b1,
+    input  logic [7:0] b2,
+    output logic       busy,
+    output logic       done,               // 1-cycle pulse when STOP finished
+    output logic       nack,               // valid with done: some byte got NACK
+    output logic       scl_low,
+    output logic       sda_low,
+    input  logic       sda_in              // raw pad input
 );
 
-    localparam [1:0] S_IDLE  = 2'd0,
-                     S_START = 2'd1,
-                     S_BITS  = 2'd2,
-                     S_STOP  = 2'd3;
+    typedef enum logic [1:0] {S_IDLE, S_START, S_BITS, S_STOP} state_t;
 
-    reg [1:0]  st;
-    reg [1:0]  q;          // quarter-of-bit phase
-    reg [4:0]  bitn;       // 0..26 (3 x 9 bits)
-    reg [26:0] sh;         // {b0,ack,b1,ack,b2,ack}, ack slots = 1 (release)
-    reg [15:0] div;
-    wire       tick = (div == QDIV - 1);
+    state_t      st;
+    logic [1:0]  q;        // quarter-of-bit phase
+    logic [4:0]  bitn;     // 0..26 (3 x 9 bits)
+    logic [26:0] sh;       // {b0,ack,b1,ack,b2,ack}, ack slots = 1 (release)
+    logic [15:0] div;
+    wire         tick = (div == QDIV - 1);
 
     // 2-FF synchronizer on SDA readback
-    reg [1:0] sda_sync;
-    always @(posedge clk) sda_sync <= {sda_sync[0], sda_in};
+    logic [1:0] sda_sync;
+    always_ff @(posedge clk) sda_sync <= {sda_sync[0], sda_in};
     wire sda_s = sda_sync[1];
 
     wire ack_slot = (bitn == 5'd8) || (bitn == 5'd17) || (bitn == 5'd26);
 
-    always @(posedge clk) begin
+    always_ff @(posedge clk) begin
         done <= 1'b0;
         if (rst) begin
             st      <= S_IDLE;

@@ -1,35 +1,35 @@
-// i2s_rx.v
+// i2s_rx.sv
 // I2S receive from the codec ADC, 24-bit words in 32-bit slots, using the
 // BCLK / LRCLK that i2s_tx generates in the same MCLK domain. RECDAT is
 // sampled at the BCLK rising edge, about 160 ns after the codec changes it.
 
 module i2s_rx (
-    input  wire        clk,                     // MCLK
-    input  wire        rst,
-    input  wire        bclk,
-    input  wire        lrclk,                   // 0 = left
-    input  wire        recdat,
-    output reg  [23:0] rx_left,
-    output reg  [23:0] rx_right,
-    output reg         valid                    // pulse when rx_right updates
+    input  logic        clk,                    // MCLK
+    input  logic        rst,
+    input  logic        bclk,
+    input  logic        lrclk,                  // 0 = left
+    input  logic        recdat,
+    output logic [23:0] rx_left,
+    output logic [23:0] rx_right,
+    output logic        valid                   // pulse when rx_right updates
 );
 
-    (* IOB = "TRUE" *) reg din;
-    reg        bclk_d, lr_last;
-    reg [5:0]  n;                               // slot of the next BCLK rise, 63 = idle
-    reg [22:0] sh;
+    (* IOB = "TRUE" *) logic din;
+    logic        bclk_d, lr_last;
+    logic [5:0]  n;                             // slot of the next BCLK rise, 63 = idle
+    logic [22:0] sh;
 
     wire [23:0] word = {sh, din};
 
-    always @(posedge clk) begin
+    always_ff @(posedge clk) begin
         din    <= recdat;
         bclk_d <= bclk;
         valid  <= 1'b0;
         if (rst) begin
             lr_last  <= 1'b0;
             n        <= 6'd63;
-            rx_left  <= 0;
-            rx_right <= 0;
+            rx_left  <= '0;
+            rx_right <= '0;
         end else if (bclk & ~bclk_d) begin
             lr_last <= lrclk;
             if (lrclk != lr_last) begin

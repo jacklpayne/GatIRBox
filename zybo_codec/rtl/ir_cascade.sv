@@ -1,4 +1,4 @@
-// ir_cascade.v
+// ir_cascade.sv
 // Two IR stages in series, each added to its own input:
 //
 //   s1  = x  + on1 * IR1(x)
@@ -6,34 +6,32 @@
 //
 // Stage 1 takes most of a frame, so stage 2 runs on the previous frame's s1.
 
-`include "ir_params.vh"
-
 module ir_cascade #(
-    parameter integer S1_NLANES  = 18,
-    parameter integer S1_TAPS_AW = 11,          // 0.77 s
-    parameter         S1_COEF    = "stage1.mem",
-    parameter integer S2_NLANES  = 4,
-    parameter integer S2_TAPS_AW = 11,          // 171 ms
-    parameter         S2_COEF    = "stage2.mem",
-    parameter integer RAMP       = 32,
-    parameter integer WORD_W     = `IR_WORD_W,
-    parameter integer COEF_W     = `IR_COEF_W,
-    parameter integer COEF_FRAC  = `IR_COEF_FRAC
+    parameter int S1_NLANES  = 18,
+    parameter int S1_TAPS_AW = 11,              // 0.77 s
+    parameter     S1_COEF    = "stage1.mem",
+    parameter int S2_NLANES  = 4,
+    parameter int S2_TAPS_AW = 11,              // 171 ms
+    parameter     S2_COEF    = "stage2.mem",
+    parameter int RAMP       = 32,
+    parameter int WORD_W     = ir_pkg::WORD_W,
+    parameter int COEF_W     = ir_pkg::COEF_W,
+    parameter int COEF_FRAC  = ir_pkg::COEF_FRAC
 )(
-    input  wire               mclk,
-    input  wire               fclk,
-    input  wire               rst,
-    input  wire               frame,
-    input  wire signed [23:0] x,
-    input  wire               on1,
-    input  wire               on2,
-    output wire signed [23:0] s1,
-    output wire signed [23:0] out,
-    output wire               done1,
-    output wire               done2
+    input  logic               mclk,
+    input  logic               fclk,
+    input  logic               rst,
+    input  logic               frame,
+    input  logic signed [23:0] x,
+    input  logic               on1,
+    input  logic               on2,
+    output logic signed [23:0] s1,
+    output logic signed [23:0] out,
+    output logic               done1,
+    output logic               done2
 );
 
-    wire signed [23:0] y1, xd1, y2, xd2;
+    logic signed [23:0] y1, xd1, y2, xd2;
 
     ir_bridge #(
         .NLANES(S1_NLANES), .TAPS_AW(S1_TAPS_AW), .COEF(S1_COEF),

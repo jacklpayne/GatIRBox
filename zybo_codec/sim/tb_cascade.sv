@@ -1,4 +1,4 @@
-// tb_cascade.v
+// tb_cascade.sv
 // Checks ir_cascade bit-exactly against a direct convolution, at the real
 // MCLK / FCLK ratio. Stage 2 is checked against the s1 the design produced,
 // which also checks the one-frame pipelining.
@@ -9,33 +9,32 @@
 // that both finish well inside the 256-MCLK frame.
 
 `timescale 1ns / 1ps
-`include "ir_params.vh"
 
 module tb_cascade;
 
-    localparam integer WORD_W = `IR_WORD_W, COEF_W = `IR_COEF_W;
-    localparam integer SHIFT  = (WORD_W - 1) + `IR_COEF_FRAC - 23;
+    localparam int WORD_W = ir_pkg::WORD_W, COEF_W = ir_pkg::COEF_W;
+    localparam int SHIFT  = (WORD_W - 1) + ir_pkg::COEF_FRAC - 23;
 
 `ifdef FULL
-    localparam integer N1 = 18, A1 = 11, N2 = 4, A2 = 11, FRAMES = 150, QUIET = 0;
-    localparam         F1 = "../../ir/stage1.mem", F2 = "../../ir/stage2.mem";
+    localparam int N1 = 18, A1 = 11, N2 = 4, A2 = 11, FRAMES = 150, QUIET = 0;
+    localparam     F1 = "../../ir/stage1.mem", F2 = "../../ir/stage2.mem";
 `else
-    localparam integer N1 = 3, A1 = 5, N2 = 2, A2 = 4, FRAMES = 600, QUIET = 60;
-    localparam         F1 = "tb_s1.mem", F2 = "tb_s2.mem";
+    localparam int N1 = 3, A1 = 5, N2 = 2, A2 = 4, FRAMES = 600, QUIET = 60;
+    localparam     F1 = "tb_s1.mem", F2 = "tb_s2.mem";
 `endif
-    localparam integer T1 = 1 << A1, T2 = 1 << A2;
-    localparam integer OFF2 = 300, OFF1 = 450;  // stage 2 off at OFF2; stage 1 off, stage 2 on at OFF1
-    localparam integer SETTLE = 12;             // fades take 8 samples at RAMP = 4096
+    localparam int T1 = 1 << A1, T2 = 1 << A2;
+    localparam int OFF2 = 300, OFF1 = 450;      // stage 2 off at OFF2; stage 1 off, stage 2 on at OFF1
+    localparam int SETTLE = 12;                 // fades take 8 samples at RAMP = 4096
 
-    reg mclk = 0, fclk = 0, rst = 1;
+    logic mclk = 0, fclk = 0, rst = 1;
     always #40.690 mclk = ~mclk;                // 12.288 MHz
     always #3.930  fclk = ~fclk;                // 127.23 MHz
 
-    reg  [7:0]         cnt = 0;
-    reg                frame = 0, on1 = 1, on2 = 1;
-    reg  signed [23:0] x = 0;
-    wire signed [23:0] s1, out;
-    wire               done1, done2;
+    logic [7:0]         cnt = 0;
+    logic               frame = 0, on1 = 1, on2 = 1;
+    logic signed [23:0] x = 0;
+    logic signed [23:0] s1, out;
+    logic               done1, done2;
 
     ir_cascade #(
         .S1_NLANES(N1), .S1_TAPS_AW(A1), .S1_COEF(F1),
@@ -46,53 +45,48 @@ module tb_cascade;
     );
 
     // ---------------- model ----------------
-    reg [N1*COEF_W-1:0] c1 [0:T1-1];
-    reg [N2*COEF_W-1:0] c2 [0:T2-1];
-    reg signed [23:0] xs [0:FRAMES];            // stage 1 input
-    reg signed [23:0] us [0:FRAMES];            // stage 2 input: s1, one frame late
+    logic [N1*COEF_W-1:0] c1 [T1];
+    logic [N2*COEF_W-1:0] c2 [T2];
+    logic signed [23:0]   xs [0:FRAMES];        // stage 1 input
+    logic signed [23:0]   us [0:FRAMES];        // stage 2 input: s1, one frame late
 
     initial begin
         $readmemh(F1, c1);
         $readmemh(F2, c2);
     end
 
-    function signed [23:0] clamp(input signed [63:0] s);
-        clamp = (s > 64'sd8388607) ? 24'sh7FFFFF : (s < -64'sd8388608) ? 24'sh800000 : s[23:0];
+    function automatic logic signed [23:0] clamp(input logic signed [63:0] s);
+        return (s > 64'sd8388607) ? 24'sh7FFFFF : (s < -64'sd8388608) ? 24'sh800000 : s[23:0];
     endfunction
 
     // Stage output for frame k: in + on * IR(in), with the engine's rounding.
-    function signed [23:0] stage(input integer s, input integer k, input on);
-        reg signed [63:0]       acc;
-        reg [N1*COEF_W-1:0]     w1;
-        reg [N2*COEF_W-1:0]     w2;
-        reg signed [COEF_W-1:0] c;
-        reg signed [WORD_W-1:0] xw;
-        integer t;
-        begin
-            acc = 0;
-            for (t = 0; t < (s == 1 ? N1 * T1 : N2 * T2) && t <= k; t = t + 1) begin
-                w1  = c1[t % T1];
-                w2  = c2[t % T2];
-                c   = (s == 1) ? w1[(t / T1) * COEF_W +: COEF_W] : w2[(t / T2) * COEF_W +: COEF_W];
-                xw  = ((s == 1) ? xs[k - t] : us[k - t]) >>> (24 - WORD_W);
-                acc = acc + xw * c;
-            end
-            stage = clamp(((s == 1) ? xs[k] : us[k]) + (on ? clamp((acc + (64'sd1 <<< (SHIFT - 1))) >>> SHIFT) : 24'sd0));
+    function automatic logic signed [23:0] stage(input int s, input int k, input logic on);
+        logic signed [63:0]       acc;
+        logic [N1*COEF_W-1:0]     w1;
+        logic [N2*COEF_W-1:0]     w2;
+        logic signed [COEF_W-1:0] c;
+        logic signed [WORD_W-1:0] xw;
+        acc = 0;
+        for (int t = 0; t < (s == 1 ? N1 * T1 : N2 * T2) && t <= k; t++) begin
+            w1  = c1[t % T1];
+            w2  = c2[t % T2];
+            c   = (s == 1) ? w1[(t / T1) * COEF_W +: COEF_W] : w2[(t / T2) * COEF_W +: COEF_W];
+            xw  = ((s == 1) ? xs[k - t] : us[k - t]) >>> (24 - WORD_W);
+            acc = acc + xw * c;
         end
+        return clamp(((s == 1) ? xs[k] : us[k]) + (on ? clamp((acc + (64'sd1 <<< (SHIFT - 1))) >>> SHIFT) : 24'sd0));
     endfunction
 
     // ---------------- stimulus and checks ----------------
-    integer n = -1, seed = 11, errors = 0, checks = 0, wet1 = 0, wet2 = 0, sat = 0;
-    integer lat = 0, lat_max = 0;
-    real    t0 = 0;
-    reg     got1 = 0, got2 = 0, was1 = 1, was2 = 1;
-    reg signed [23:0] w;
+    int   n = -1, seed = 11, errors = 0, checks = 0, wet1 = 0, wet2 = 0, sat = 0;
+    int   lat = 0, lat_max = 0;
+    real  t0 = 0;
+    logic got1 = 0, got2 = 0, was1 = 1, was2 = 1;
+    logic signed [23:0] w;
 
-    task fail(input [8*40-1:0] what, input signed [23:0] got, input signed [23:0] want);
-        begin
-            if (errors < 10) $display("FAIL frame %0d %0s: %0d, want %0d", n, what, got, want);
-            errors = errors + 1;
-        end
+    task automatic fail(input string what, input int got, input int want);
+        if (errors < 10) $display("FAIL frame %0d %0s: %0d, want %0d", n, what, got, want);
+        errors++;
     endtask
 
     always @(posedge mclk) begin

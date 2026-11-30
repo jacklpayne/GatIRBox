@@ -1,0 +1,81 @@
+// ir_bridge.sv
+// Runs ir_conv on FCLK and moves one sample each way per frame. MCLK and FCLK
+// are asynchronous: each direction is a toggle synchronizer, and the data
+// registers hold for a whole frame so they need no synchronizer.
+
+module ir_bridge #(
+    parameter int NLANES    = 18,
+    parameter int TAPS_AW   = 11,
+    parameter     COEF      = "stage1.mem",
+    parameter int WORD_W    = ir_pkg::WORD_W,
+    parameter int COEF_W    = ir_pkg::COEF_W,
+    parameter int COEF_FRAC = ir_pkg::COEF_FRAC
+)(
+    input  logic               mclk,
+    input  logic               fclk,
+    input  logic               rst,             // MCLK domain
+    input  logic               frame,           // MCLK pulse, x valid
+    input  logic signed [23:0] x,
+    output logic signed [23:0] y,               // MCLK, valid with done
+    output logic signed [23:0] xd,              // the x that y was computed from
+    output logic               done
+);
+
+    // ---------------- MCLK -> FCLK ----------------
+    logic signed [23:0] x_hold = '0;
+    logic               req    = 1'b0;
+
+    always_ff @(posedge mclk)
+        if (frame) begin
+            x_hold <= x;
+            req    <= ~req;
+        end
+
+    assign xd = x_hold;
+
+    (* ASYNC_REG = "TRUE" *) logic [2:0] rst_s = 3'b111;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] req_s = '0;
+    logic                                req_d = 1'b0;
+
+    always_ff @(posedge fclk) begin
+        rst_s <= {rst_s[1:0], rst};
+        req_s <= {req_s[0], req};
+        req_d <= req_s[1];
+    end
+
+    logic signed [23:0] y_f;
+    logic               done_f;
+
+    ir_conv #(
+        .NLANES(NLANES), .TAPS_AW(TAPS_AW), .COEF(COEF),
+        .WORD_W(WORD_W), .COEF_W(COEF_W), .COEF_FRAC(COEF_FRAC)
+    ) u_conv (
+        .clk   (fclk),
+        .rst   (rst_s[2]),
+        .start ((req_s[1] ^ req_d) & ~rst_s[2]),
+        .x     (x_hold),
+        .y     (y_f),
+        .done  (done_f)
+    );
+
+    // ---------------- FCLK -> MCLK ----------------
+    logic signed [23:0] y_hold = '0;
+    logic               ack    = 1'b0;
+
+    always_ff @(posedge fclk)
+        if (done_f) begin
+            y_hold <= y_f;
+            ack    <= ~ack;
+        end
+
+    (* ASYNC_REG = "TRUE" *) logic [1:0] ack_s = '0;
+    logic                                ack_d = 1'b0;
+
+    always_ff @(posedge mclk) begin
+        ack_s <= {ack_s[0], ack};
+        ack_d <= ack_s[1];
+        done  <= (ack_s[1] ^ ack_d) & ~rst;
+        if (ack_s[1] ^ ack_d) y <= y_hold;
+    end
+
+endmodule

@@ -3,7 +3,7 @@
 
 Stage 1 (3 lanes x 32 taps) stays out of saturation; stage 2 (2 lanes x 16
 taps) uses the full COEF_W range so its output saturates. COEF_W must match
-rtl/ir_params.vh.
+rtl/ir_pkg.sv.
 """
 import random
 

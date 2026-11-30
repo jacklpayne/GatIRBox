@@ -1,7 +1,7 @@
 # From this folder: vivado -mode batch -source build.tcl
 
 file mkdir build
-read_verilog {spi_test.v ../rtl/spi_rx.v}
+read_verilog -sv {../rtl/ir_pkg.sv ../rtl/spi_rx.sv spi_test.sv}
 read_xdc spi_test.xdc
 
 synth_design -top spi_test -part xc7z010clg400-1

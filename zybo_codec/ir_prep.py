@@ -12,7 +12,7 @@ its response peak capped at --max-gain dB.
 
 Output: one hex word per tap index, holding that tap of every lane (lane 0 in
 the low bits), --bits wide with --frac fraction bits: Q1.15 by default, to
-match COEF_W / COEF_FRAC in rtl/ir_params.vh. Needs numpy.
+match COEF_W / COEF_FRAC in rtl/ir_pkg.sv. Needs numpy.
 """
 import argparse
 import math

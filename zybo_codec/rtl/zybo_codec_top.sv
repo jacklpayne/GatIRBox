@@ -1,4 +1,4 @@
-// zybo_codec_top.v
+// zybo_codec_top.sv
 // Zybo Z7-10 cascaded-IR guitar demo (PL only).
 //
 //   LINE IN -> SSM2603 ADC -> i2s_rx -> ir_cascade -> i2s_tx -> DAC -> HPH OUT
@@ -13,26 +13,26 @@
 //   SW3  125 Hz test tone       LD3  input above -1 dBFS
 
 module zybo_codec_top (
-    input  wire       sysclk,                   // 125 MHz
-    input  wire [3:0] sw,
-    output wire [3:0] led,
+    input  logic       sysclk,                  // 125 MHz
+    input  logic [3:0] sw,
+    output logic [3:0] led,
 
-    output wire       ac_mclk,
-    output wire       ac_bclk,
-    output wire       ac_pblrc,
-    output wire       ac_reclrc,
-    output wire       ac_pbdat,
-    input  wire       ac_recdat,
-    output wire       ac_muten,
-    inout  wire       ac_scl,
-    inout  wire       ac_sda
+    output logic       ac_mclk,
+    output logic       ac_bclk,
+    output logic       ac_pblrc,
+    output logic       ac_reclrc,
+    output logic       ac_pbdat,
+    input  logic       ac_recdat,
+    output logic       ac_muten,
+    inout  wire        ac_scl,
+    inout  wire        ac_sda
 );
 
-    localparam [5:0] LINE_GAIN = 6'h1F;          // line-in PGA, 1.5 dB steps, 0x17 = 0 dB
+    localparam bit [5:0] LINE_GAIN = 6'h1F;      // line-in PGA, 1.5 dB steps, 0x17 = 0 dB
 
     // ---------------- clocks ----------------
     // VCO = 125 / 7 * 42.75 = 763.39 MHz, MCLK = VCO / 62.125, FCLK = VCO / 6
-    wire clkfb, mclk_u, fclk_u, mclk, fclk, locked;
+    logic clkfb, mclk_u, fclk_u, mclk, fclk, locked;
 
     MMCME2_BASE #(
         .CLKIN1_PERIOD    (8.0),
@@ -56,22 +56,19 @@ module zybo_codec_top (
     );
 
     // ---------------- reset, switches ----------------
-    reg [3:0] rst_sr = 4'hF;
-    always @(posedge mclk or negedge locked)
+    logic [3:0] rst_sr = 4'hF;
+    always_ff @(posedge mclk or negedge locked)
         if (!locked) rst_sr <= 4'hF;
         else         rst_sr <= {rst_sr[2:0], 1'b0};
     wire rst = rst_sr[3];
 
-    wire [3:0] sw_d;
-    genvar k;
-    generate
-        for (k = 0; k < 4; k = k + 1) begin : db
-            debounce u_db (.clk(mclk), .in(sw[k]), .out(sw_d[k]));
-        end
-    endgenerate
+    logic [3:0] sw_d;
+    for (genvar k = 0; k < 4; k++) begin : db
+        debounce u_db (.clk(mclk), .in(sw[k]), .out(sw_d[k]));
+    end
 
     // ---------------- codec control ----------------
-    wire init_done, init_err, scl_low, sda_low, sda_in;
+    logic init_done, init_err, scl_low, sda_low, sda_in;
 
     ssm2603_init #(.LINVOL(LINE_GAIN)) u_init (
         .clk(mclk), .rst(rst), .done(init_done), .err(init_err),
@@ -84,8 +81,8 @@ module zybo_codec_top (
     IOBUF u_sda (.IO(ac_sda), .I(1'b0), .T(~sda_low), .O(sda_in));
 
     // ---------------- audio ----------------
-    wire               frame, bclk, lrclk, rx_valid;
-    wire signed [23:0] guitar, processed;
+    logic               frame, bclk, lrclk, rx_valid;
+    logic signed [23:0] guitar, processed;
 
     i2s_rx u_rx (
         .clk(mclk), .rst(rst), .bclk(bclk), .lrclk(lrclk), .recdat(ac_recdat),
@@ -98,12 +95,12 @@ module zybo_codec_top (
     );
 
     // 125 Hz square at -12 dBFS: sign flips every 192 frames
-    reg [7:0] div;
-    reg       ph;
-    always @(posedge mclk)
+    logic [7:0] div;
+    logic       ph;
+    always_ff @(posedge mclk)
         if (rst) begin
-            div <= 0;
-            ph  <= 0;
+            div <= '0;
+            ph  <= 1'b0;
         end else if (frame) begin
             div <= (div == 8'd191) ? 8'd0 : div + 8'd1;
             if (div == 8'd191) ph <= ~ph;
@@ -122,13 +119,13 @@ module zybo_codec_top (
     assign ac_reclrc = lrclk;
 
     // ---------------- input level LEDs, 170 ms hold ----------------
-    wire [23:0] mag = guitar[23] ? -guitar : guitar;
-    reg  [12:0] sig_hold, clip_hold;
+    wire  [23:0] mag = guitar[23] ? -guitar : guitar;
+    logic [12:0] sig_hold, clip_hold;
 
-    always @(posedge mclk)
+    always_ff @(posedge mclk)
         if (rst) begin
-            sig_hold  <= 0;
-            clip_hold <= 0;
+            sig_hold  <= '0;
+            clip_hold <= '0;
         end else if (rx_valid) begin
             sig_hold  <= (mag > 24'h014000) ? 13'h1FFF : sig_hold  - (sig_hold  != 0);
             clip_hold <= (mag > 24'h720000) ? 13'h1FFF : clip_hold - (clip_hold != 0);

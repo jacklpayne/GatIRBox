@@ -1,4 +1,4 @@
-// tb_spi_rx.v
+// tb_spi_rx.sv
 // Checks spi_rx at 125 MHz against an SPI master model: back-to-back words at
 // 1 and 15 MHz SCK, SCK pauses between and inside words while CS stays low,
 // and partial words at CS rise, which must be dropped without slipping the
@@ -8,14 +8,14 @@
 
 module tb_spi_rx;
 
-    localparam integer W = 16;
+    localparam int W = ir_pkg::WORD_W;
 
-    reg clk = 0, rst = 1;
+    logic clk = 0, rst = 1;
     always #4 clk = ~clk;                       // 125 MHz
 
-    reg              sck = 0, mosi = 0, cs_n = 1;
-    wire [W-1:0]     word;
-    wire             word_valid, cs_fall, cs_rise;
+    logic         sck = 0, mosi = 0, cs_n = 1;
+    logic [W-1:0] word;
+    logic         word_valid, cs_fall, cs_rise;
 
     spi_rx #(.WORD_W(W)) dut (
         .clk(clk), .rst(rst), .sck(sck), .mosi(mosi), .cs_n(cs_n),
@@ -25,57 +25,42 @@ module tb_spi_rx;
     // ---------------- master model ----------------
     real half = 500.0;                          // SCK half period, ns
 
-    reg [W-1:0] exp [0:255];
-    integer     nexp = 0, nfall = 0, nrise = 0;
+    logic [W-1:0] exp [256];
+    int           nexp = 0, nfall = 0, nrise = 0;
 
     // Mode 0: MOSI changes while SCK is low, the slave samples on the rise.
-    task bits(input [W-1:0] v, input integer nb, input integer pause_at);
-        integer b;
-        begin
-            for (b = 0; b < nb; b = b + 1) begin
-                if (b == pause_at) #3000;
-                mosi = v[W-1-b];
-                #(half) sck = 1;
-                #(half) sck = 0;
-            end
+    task automatic bits(input logic [W-1:0] v, input int nb, input int pause_at = -1);
+        for (int b = 0; b < nb; b++) begin
+            if (b == pause_at) #3000;
+            mosi = v[W-1-b];
+            #(half) sck = 1;
+            #(half) sck = 0;
         end
     endtask
 
-    task send(input [W-1:0] v);
-        begin
-            exp[nexp] = v;
-            nexp = nexp + 1;
-            bits(v, W, -1);
-        end
+    // pause_at: hold SCK low for 3 us before that bit
+    task automatic send(input logic [W-1:0] v, input int pause_at = -1);
+        exp[nexp++] = v;
+        bits(v, W, pause_at);
     endtask
 
-    task send_paused(input [W-1:0] v, input integer pause_at);
-        begin
-            exp[nexp] = v;
-            nexp = nexp + 1;
-            bits(v, W, pause_at);
-        end
-    endtask
-
-    task select;   begin #(half) cs_n = 0; #(half); nfall = nfall + 1; end endtask
-    task deselect; begin #(half) cs_n = 1; #(4 * half); nrise = nrise + 1; end endtask
+    task automatic select;   #(half) cs_n = 0; #(half);     nfall++; endtask
+    task automatic deselect; #(half) cs_n = 1; #(4 * half); nrise++; endtask
 
     // ---------------- checks ----------------
-    integer got = 0, falls = 0, rises = 0, errors = 0, seed = 3;
+    int got = 0, falls = 0, rises = 0, errors = 0, seed = 3;
 
     always @(posedge clk) begin
         if (word_valid) begin
             if (got >= nexp || word !== exp[got]) begin
                 if (errors < 10) $display("FAIL word %0d: %h, want %h", got, word, exp[got]);
-                errors = errors + 1;
+                errors++;
             end
-            got = got + 1;
+            got++;
         end
-        if (cs_fall) falls = falls + 1;
-        if (cs_rise) rises = rises + 1;
+        if (cs_fall) falls++;
+        if (cs_rise) rises++;
     end
-
-    integer i;
 
     initial begin
         repeat (10) @(posedge clk);
@@ -91,7 +76,7 @@ module tb_spi_rx;
         // 15 MHz, back to back, random
         half = 33.333;
         select;
-        for (i = 0; i < 40; i = i + 1) send($random(seed));
+        for (int i = 0; i < 40; i++) send($random(seed));
         deselect;
 
         // SCK pauses between and inside words, CS held low
@@ -99,20 +84,20 @@ module tb_spi_rx;
         send(16'h1234);
         #5000;
         send(16'hFFFF);
-        send_paused(16'h5A5A, 7);
+        send(16'h5A5A, 7);
         #20000;
-        send_paused(16'h0000, 1);
+        send(16'h0000, 1);
         send(16'hC3C3);
         deselect;
 
         // partial words at CS rise are dropped
         half = 500.0;
-        select; bits(16'hFFFF, 7, -1); deselect;
+        select; bits(16'hFFFF, 7); deselect;
         select; send(16'h00AF); deselect;
         half = 33.333;
-        select; send(16'h4321); bits(16'hFFFF, 15, -1); deselect;
+        select; send(16'h4321); bits(16'hFFFF, 15); deselect;
         select; send(16'h0001); send(16'h8000); deselect;
-        select; bits(16'hAAAA, 1, -1); deselect;
+        select; bits(16'hAAAA, 1); deselect;
         select; send(16'h00AF); deselect;
 
         // CS low with no clocks
@@ -121,11 +106,11 @@ module tb_spi_rx;
         #2000;
         if (got != nexp) begin
             $display("FAIL: %0d words received, want %0d", got, nexp);
-            errors = errors + 1;
+            errors++;
         end
         if (falls != nfall || rises != nrise) begin
             $display("FAIL: %0d / %0d CS edges, want %0d / %0d", falls, rises, nfall, nrise);
-            errors = errors + 1;
+            errors++;
         end
         if (errors == 0) $display("PASS: %0d words in %0d frames", got, nfall);
         else             $display("FAIL: %0d errors", errors);

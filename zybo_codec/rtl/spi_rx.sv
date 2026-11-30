@@ -1,4 +1,4 @@
-// spi_rx.v
+// spi_rx.sv
 // Write-only SPI slave, mode 0, MSB first, WORD_W-bit words. SCK, MOSI and CS
 // are oversampled by clk through 2-FF synchronizers, so SCK must stay below
 // about clk / 8 (15 MHz at 125 MHz). All three see the same delay, so their
@@ -9,31 +9,31 @@
 // while CS is low. The last word_valid of a frame comes before its cs_rise.
 
 module spi_rx #(
-    parameter integer WORD_W = 16
+    parameter int WORD_W = ir_pkg::WORD_W
 )(
-    input  wire              clk,
-    input  wire              rst,
-    input  wire              sck,
-    input  wire              mosi,
-    input  wire              cs_n,
-    output reg  [WORD_W-1:0] word       = 0,
-    output reg               word_valid = 1'b0,  // pulse, word updated
-    output reg               cs_fall    = 1'b0,  // pulse, frame start
-    output reg               cs_rise    = 1'b0   // pulse, frame end
+    input  logic              clk,
+    input  logic              rst,
+    input  logic              sck,
+    input  logic              mosi,
+    input  logic              cs_n,
+    output logic [WORD_W-1:0] word       = '0,
+    output logic              word_valid = 1'b0,  // pulse, word updated
+    output logic              cs_fall    = 1'b0,  // pulse, frame start
+    output logic              cs_rise    = 1'b0   // pulse, frame end
 );
 
-    (* ASYNC_REG = "TRUE" *) reg [1:0] sck_s  = 2'b00;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] mosi_s = 2'b00;
-    (* ASYNC_REG = "TRUE" *) reg [1:0] cs_s   = 2'b11;
-    reg                                sck_d  = 1'b0;
-    reg                                cs_d   = 1'b1;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] sck_s  = 2'b00;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] mosi_s = 2'b00;
+    (* ASYNC_REG = "TRUE" *) logic [1:0] cs_s   = 2'b11;
+    logic                                sck_d  = 1'b0;
+    logic                                cs_d   = 1'b1;
 
-    reg [WORD_W-2:0]         sh = 0;
-    reg [$clog2(WORD_W)-1:0] n  = 0;            // bit of the next SCK rise
+    logic [WORD_W-2:0]         sh = '0;
+    logic [$clog2(WORD_W)-1:0] n  = '0;         // bit of the next SCK rise
 
     wire [WORD_W-1:0] w = {sh, mosi_s[1]};
 
-    always @(posedge clk) begin
+    always_ff @(posedge clk) begin
         sck_s  <= {sck_s[0], sck};
         mosi_s <= {mosi_s[0], mosi};
         cs_s   <= {cs_s[0], cs_n};
@@ -45,11 +45,11 @@ module spi_rx #(
         cs_rise    <= ~cs_d & cs_s[1] & ~rst;
 
         if (rst || cs_s[1]) begin
-            n <= 0;
+            n <= '0;
         end else if (sck_s[1] & ~sck_d) begin
             sh <= w[WORD_W-2:0];
             if (n == WORD_W - 1) begin
-                n          <= 0;
+                n          <= '0;
                 word       <= w;
                 word_valid <= 1'b1;
             end else begin
