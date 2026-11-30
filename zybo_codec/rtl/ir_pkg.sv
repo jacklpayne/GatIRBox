@@ -3,12 +3,14 @@
 // parameters. ir_prep.py (--bits / --frac) and the MCU's fpga_link.h must
 // match, since the FPGA has no readback.
 //
-// WORD_W     data word: SPI words, history samples (top WORD_W bits of the
-//            24-bit sample) and mix values (unsigned Q0.WORD_W)
+// WORD_W     data word: SPI payload words (sent as WORD_W / 8 bytes, MSB
+//            first), history samples (top WORD_W bits of the 24-bit sample)
+//            and mix values (unsigned Q0.WORD_W)
 // COEF_W     coefficient width in BRAM and on the DSP B port
 // COEF_FRAC  coefficient fraction bits, Q1.15 at 16 / 15
 // NLANESn    stage n lanes (DSPs); TAPS_AWn: log2 taps per lane
 // FRAME_CLKS FCLK cycles per 48 kHz frame (127.23 MHz), the per-stage budget
+// HDR_SYNC   top 5 bits of an SPI frame's header byte; the low 3 are the target
 
 package ir_pkg;
 
@@ -24,6 +26,8 @@ package ir_pkg;
     localparam int TAPS_AW2   = 11;
 
     localparam int FRAME_CLKS = 2646;
+
+    localparam bit [4:0] HDR_SYNC = 5'b10101;
 
     // Width of a lane index (clane) for a stage of nlanes lanes
     function automatic int lane_w(input int nlanes);

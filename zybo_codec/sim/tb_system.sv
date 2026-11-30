@@ -3,7 +3,8 @@
 // sets their mixes while audio frames run, and every stage's output is checked
 // bit-exactly against a direct convolution and blend once it has settled.
 //
-//   - all stages dry before anything is loaded
+//   - all stages dry before anything is loaded, and passing the input when
+//     set wet while still unloaded (power-up impulse)
 //   - full, short and over-long IR loads, then three different mixes
 //   - bypass on one stage
 //   - reloading an IR the MCU's way (MIX to 0, load, MIX back)
@@ -53,7 +54,8 @@ module tb_system;
     logic signed [23:0]       in [3][0:FRAMES]; // each stage's input per frame
     int                       g [3] = '{0, 0, 0};  // settled gains
 
-    initial foreach (h[st, t]) h[st][t] = 0;
+    localparam int UNITY = 'h7FFF;              // power-up impulse, tap 0
+    initial foreach (h[st, t]) h[st][t] = (t == 0) ? UNITY : 0;
 
     function automatic logic signed [23:0] clamp(input logic signed [63:0] v);
         return (v > 64'sd8388607) ? 24'sh7FFFFF : (v < -64'sd8388608) ? 24'sh800000 : v[23:0];
@@ -131,9 +133,17 @@ module tb_system;
         end
     endtask
 
+    task automatic hdr(input logic [7:0] b);
+        for (int i = 7; i >= 0; i--) begin
+            mosi = b[i];
+            #50 sck = 1;
+            #50 sck = 0;
+        end
+    endtask
+
     task automatic ir(input int st, input int cnt_w);
         #50 cs_n = 0;
-        #50 bits(16'hA000 | st);
+        #50 hdr(8'hA8 | st);
         for (int k = 0; k < cnt_w; k++) begin
             automatic logic [W-1:0] v = (st == 2) ? $urandom : ($urandom & 16'h0FFF) - 16'h0800;
             bits(v);
@@ -146,7 +156,7 @@ module tb_system;
 
     task automatic mix(input int st, input logic [W-1:0] v);
         #50 cs_n = 0;
-        #50 bits(16'hA003 + st);
+        #50 hdr(8'hAB + st);
         bits(v);
         #50 cs_n = 1;
         #100;
@@ -159,6 +169,12 @@ module tb_system;
 
         // dry until anything is loaded
         frames(SETTLE); check_en = 1;
+        frames(40);
+
+        // unloaded stages set wet still pass the input (impulse, 1 - 2^-15)
+        quiet;
+        for (int st = 0; st < 3; st++) begin mix(st, 16'hFFFF); g[st] = 'hFFFF; end
+        resume;
         frames(40);
 
         // load all three while audio runs, then mix

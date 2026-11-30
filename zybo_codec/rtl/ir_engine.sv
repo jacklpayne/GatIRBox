@@ -1,6 +1,7 @@
 // ir_engine.sv
-// The MCU-controlled IR cascade: spi_rx and ir_ctrl on FCLK turn SPI frames
-// into coefficient loads and mix targets for ir_cascade's three stages.
+// The MCU-controlled IR cascade: spi_rx (8-bit transfers) and ir_ctrl on FCLK
+// turn SPI frames into coefficient loads and mix targets for ir_cascade's
+// three stages.
 // bypass[n] (MCLK) also forces stage n dry, on top of ir_ctrl's force_dry
 // during an IRn load.
 
@@ -36,12 +37,12 @@ module ir_engine #(
 );
 
     // ---------------- SPI -> coefficient writes, mix targets ----------------
-    logic [WORD_W-1:0] word;
-    logic              word_valid, cs_fall, cs_rise;
+    logic [7:0] rx_byte;
+    logic       rx_valid, cs_fall, cs_rise;
 
-    spi_rx #(.WORD_W(WORD_W)) u_rx (
+    spi_rx #(.WORD_W(8)) u_rx (
         .clk(fclk), .rst(1'b0), .sck(spi_sck), .mosi(spi_mosi), .cs_n(spi_cs_n),
-        .word(word), .word_valid(word_valid), .cs_fall(cs_fall), .cs_rise(cs_rise)
+        .word(rx_byte), .word_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise)
     );
 
     wire  [2:0]              cwe;
@@ -56,7 +57,7 @@ module ir_engine #(
         .NLANES2(NLANES2), .TAPS_AW2(TAPS_AW2), .WORD_W(WORD_W), .COEF_W(COEF_W)
     ) u_ctrl (
         .fclk(fclk), .mclk(mclk), .rst(rst),
-        .word(word), .word_valid(word_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
+        .rx_byte(rx_byte), .rx_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
         .cwe(cwe), .clane(clane), .caddr(caddr), .cdata(cdata),
         .mix_target(mix_target), .force_dry(loading)
     );

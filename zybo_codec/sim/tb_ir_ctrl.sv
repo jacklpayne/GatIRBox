@@ -5,7 +5,7 @@
 // writes, mix targets and force_dry.
 //
 // Full, short, over-long and empty IR loads; MIX writes with extra words and
-// with none; bad sync and targets 6-7; reserved header bits; a word cut off
+// with none; bad sync and targets 6-7; an old 16-bit-style header; a word cut off
 // by CS; an IR frame to a stage that is still zero-filling (ignored) while
 // another stage loads at the same time.
 
@@ -27,8 +27,8 @@ module tb_ir_ctrl;
 
     logic sck = 0, mosi = 0, cs_n = 1;
 
-    logic [W-1:0]            word;
-    logic                    word_valid, cs_fall, cs_rise;
+    logic [7:0]              rx_byte;
+    logic                    rx_valid, cs_fall, cs_rise;
     wire  [2:0]              cwe;
     wire  [2:0][LANE_W-1:0]  clane;
     wire  [2:0][ADDR_W-1:0]  caddr;
@@ -36,9 +36,9 @@ module tb_ir_ctrl;
     logic [2:0][W-1:0]       mix_target;
     logic [2:0]              force_dry;
 
-    spi_rx #(.WORD_W(W)) u_rx (
+    spi_rx #(.WORD_W(8)) u_rx (
         .clk(fclk), .rst(1'b0), .sck(sck), .mosi(mosi), .cs_n(cs_n),
-        .word(word), .word_valid(word_valid), .cs_fall(cs_fall), .cs_rise(cs_rise)
+        .word(rx_byte), .word_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise)
     );
 
     ir_ctrl #(
@@ -46,7 +46,7 @@ module tb_ir_ctrl;
         .NLANES2(NL[2]), .TAPS_AW2(AW[2])
     ) dut (
         .fclk(fclk), .mclk(mclk), .rst(rst),
-        .word(word), .word_valid(word_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
+        .rx_byte(rx_byte), .rx_valid(rx_valid), .cs_fall(cs_fall), .cs_rise(cs_rise),
         .cwe(cwe), .clane(clane), .caddr(caddr), .cdata(cdata),
         .mix_target(mix_target), .force_dry(force_dry)
     );
@@ -88,6 +88,10 @@ module tb_ir_ctrl;
         end
     endtask
 
+    task automatic hdr(input logic [7:0] b);   // one header byte
+        bits({b, 8'h00}, 8);
+    endtask
+
     task automatic select;   #(half) cs_n = 0; #(half);     endtask
     task automatic deselect; #(half) cs_n = 1; #(2 * half); endtask
 
@@ -117,7 +121,7 @@ module tb_ir_ctrl;
     // IR frame: header, then cnt random words (expected contents updated)
     task automatic ir(input int n, input int cnt, input bit accept = 1);
         select;
-        bits(16'hA000 | n);
+        hdr(8'hA8 | n);
         for (int k = 0; k < cnt; k++) begin
             automatic logic [W-1:0] v = $urandom;
             bits(v);
@@ -130,7 +134,7 @@ module tb_ir_ctrl;
 
     task automatic mix(input int n, input logic [W-1:0] v, input int extra = 0);
         select;
-        bits(16'hA003 + n);
+        hdr(8'hAB + n);
         bits(v);
         repeat (extra) bits($urandom);
         deselect;
@@ -157,15 +161,15 @@ module tb_ir_ctrl;
         mark; ir(2, 0);            check("empty IR2", 0, 0, N[2]);
         mark; ir(1, N[1]);         check("full IR1", 0, N[1], 0);
 
-        // a word cut off by CS is dropped
+        // a word cut off by CS, one and a half bytes in, is dropped
         mark;
-        select; bits(16'hA000);
+        select; hdr(8'hA8);
         for (int k = 0; k < 3; k++) begin
             automatic logic [W-1:0] v = $urandom;
             bits(v);
             exp[0][k] = v;
         end
-        bits(16'hFFFF, 5);
+        bits(16'hFFFF, 12);
         deselect;
         for (int k = 3; k < N[0]; k++) exp[0][k] = '0;
         check("cut-off word", N[0], 0, 0);
@@ -176,20 +180,22 @@ module tb_ir_ctrl;
         mix(1, 16'hFFFF);
         mix(2, 16'h8000, 1);
         check_mix("mix", 16'h1234, 16'hFFFF, 16'h8000);
-        select; bits(16'hA004); deselect;
+        select; hdr(8'hAC); deselect;
         check_mix("header-only mix", 16'h1234, 16'hFFFF, 16'h8000);
         check("mix frames", 0, 0, 0);
 
-        // reserved header bits are ignored
-        select; bits(16'hAFF8 | 3); bits(16'h0042); deselect;
-        check_mix("reserved bits", 16'h0042, 16'hFFFF, 16'h8000);
+        // an old 16-bit header (0xA003: bytes 0xA0 0x03) has a bad sync byte
+        select; bits(16'hA003); bits(16'h0042); deselect;
+        check_mix("old header", 16'h1234, 16'hFFFF, 16'h8000);
+        mix(0, 16'h0042);
+        check_mix("mix after old header", 16'h0042, 16'hFFFF, 16'h8000);
 
         // bad sync and targets 6-7: whole frame ignored
         mark;
-        select; bits(16'h5000); repeat (6) bits($urandom); deselect;
-        select; bits(16'hB003); bits(16'h7777); deselect;
-        select; bits(16'hA006); repeat (6) bits($urandom); deselect;
-        select; bits(16'hA007); bits(16'h7777); deselect;
+        select; hdr(8'h50); repeat (6) bits($urandom); deselect;
+        select; hdr(8'hB3); bits(16'h7777); deselect;
+        select; hdr(8'hAE); repeat (6) bits($urandom); deselect;
+        select; hdr(8'hAF); bits(16'h7777); deselect;
         check("bad headers", 0, 0, 0);
         check_mix("bad headers", 16'h0042, 16'hFFFF, 16'h8000);
 

@@ -11,9 +11,11 @@
 // saturated. Coefficients are COEF_W-bit two's complement with COEF_FRAC
 // fraction bits (Q1.15 by default).
 //
-// Each lane has its own coefficient RAM, zero at power-up. Tap k of the IR is
-// lane k >> TAPS_AW, address k[TAPS_AW-1:0]; it is written through the cwe
-// port, which works at any time, including while the engine runs.
+// Each lane has its own coefficient RAM. At power-up the IR is a unit impulse
+// (tap 0 = 1.0, or the largest coefficient if 1.0 doesn't fit, 0x7FFF at
+// Q1.15), so an unloaded stage passes its input even when set wet. Tap k of
+// the IR is lane k >> TAPS_AW, address k[TAPS_AW-1:0]; it is written through
+// the cwe port, which works at any time, including while the engine runs.
 
 module ir_conv #(
     parameter int NLANES     = 18,
@@ -37,6 +39,7 @@ module ir_conv #(
 );
 
     localparam int TAPS  = 1 << TAPS_AW;
+    localparam int UNITY = (COEF_FRAC < COEF_W - 1) ? (1 << COEF_FRAC) : (1 << (COEF_W - 1)) - 1;
     localparam int SHIFT = (WORD_W - 1) + COEF_FRAC - 23;  // Q0.(WORD_W-1) * Qx.COEF_FRAC -> Q0.23
 
     // ---------------- parameter checks ----------------
@@ -92,7 +95,7 @@ module ir_conv #(
 
     for (genvar j = 0; j < NLANES; j++) begin : lane
         (* ram_style = "block" *)
-        logic signed [COEF_W-1:0]        coef [TAPS] = '{default: '0};
+        logic signed [COEF_W-1:0]        coef [TAPS] = '{0: (j == 0) ? COEF_W'(UNITY) : '0, default: '0};
         logic signed [WORD_W-1:0]        hist [TAPS] = '{default: '0};
         logic signed [WORD_W-1:0]        h_q = '0, a_r;
         logic signed [COEF_W-1:0]        c_q, b_r;
